@@ -600,6 +600,30 @@ class TaskRunner @Inject constructor(
             text.contains("OUT TIME", ignoreCase = true)
     }
 
+    /**
+     * Opens the attendance dashboard. A fresh sign-in lands on Beehive's live home menu,
+     * where the attendant columns (TIME IN/OUT) do not exist; they live under the
+     * "Attendance" dashboard. Warm starts restore the dashboard directly, so this is only
+     * a no-op backstop when the columns are already on screen.
+     */
+    private suspend fun openAttendanceDashboard(service: AutoMateAccessibilityService): Boolean {
+        for (i in 1..6) {
+            if (isDashboardVisible(service)) return true
+            val link = service.findActionableNode("Attendance", BEEHIVE_PACKAGE, exact = false)
+            if (link != null) {
+                Log.i(TAG, "Tapping Attendance to open the dashboard")
+                if (service.clickNodeRobustly(link)) {
+                    waitForScreen(service, 15_000) { isDashboardVisible(service) }
+                    return isDashboardVisible(service)
+                }
+            } else {
+                Log.d(TAG, "Attendance link not found (attempt $i)")
+            }
+            delay(1500)
+        }
+        return isDashboardVisible(service)
+    }
+
     private suspend fun waitForScreen(
         service: AutoMateAccessibilityService,
         timeoutMs: Long,
@@ -715,6 +739,13 @@ class TaskRunner @Inject constructor(
                 }
             } else {
                 Log.i(TAG, "Already signed in - skipping login step")
+            }
+
+            // Classic post-login landing on this build is the live home menu, not the
+            // attendance dashboard: TIME IN only exists under Attendance. Warm starts
+            // restore the dashboard itself, so only navigate when it isn't on screen.
+            if (!isDashboardVisible(service)) {
+                openAttendanceDashboard(service)
             }
 
             // The dashboard text appears before the layout settles, so a node can carry
