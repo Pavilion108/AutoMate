@@ -558,9 +558,15 @@ class TaskRunner @Inject constructor(
     ): AccessibilityNodeInfo? {
         val label = if (which == "IN") "IN TIME" else "OUT TIME"
         val reversed = if (which == "IN") "TIME IN" else "TIME OUT"
+        // Beehive's foreground surface is not always the first window the package owns, so
+        // the package-scoped search can miss the live WebView. Re-run against
+        // rootInActiveWindow when that happens.
         return service.findActionableNode(reversed, BEEHIVE_PACKAGE)
             ?: service.findActionableNode(label, BEEHIVE_PACKAGE)
             ?: service.findActionableNode(label, BEEHIVE_PACKAGE, exact = false)
+            ?: service.findActionableNode(reversed)
+            ?: service.findActionableNode(label)
+            ?: service.findActionableNode(label, exact = false)
     }
 
     // === Smart Time-In Flow ===
