@@ -53,6 +53,7 @@ class AutoMateAccessibilityService : AccessibilityService() {
         }
 
         instance = this
+        appContext = this.applicationContext
         // Deliberately does not start KeepAliveService. The accessibility service is
         // always bound by the OS, so starting GPS from here would run location tracking
         // on every non-office day. The service is started by TaskRunner.armForToday() and
@@ -834,6 +835,13 @@ class AutoMateAccessibilityService : AccessibilityService() {
     companion object {
         private const val WAKE_NOTIFICATION_ID = 4242
         private const val TAG = "AutoMateAccessibility"
+
+        /** Application-level context, cached when the service binds. Never null while the
+         *  service has been connected once, which is the only time automation can run. */
+        @Volatile
+        var appContext: Context? = null
+            private set
+
         var instance: AutoMateAccessibilityService? = null
             private set
 
@@ -893,8 +901,40 @@ class AutoMateAccessibilityService : AccessibilityService() {
          * service instance. Used while waiting for a full-screen intent to land.
          */
         fun isPackageForegroundStatic(packageName: String): Boolean {
-            val svc = instance ?: return false
-            return svc.isPackageLive(packageName)
+            val svc = instance
+            if (svc != null) {
+                try {
+                    if (svc.isPackageLive(packageName)) return true
+                } catch (_: Exception) {
+                }
+            }
+            // A11y is momentarily dead/recovering: fall back to usage stats (granted via
+            // GET_USAGE_STATS). Approximation of "owner of the last resume event" is good
+            // enough to avoid declaring a launch failure while the service re-binds.
+            return isPackageForegroundByUsage(packageName)
+        }
+
+        private fun isPackageForegroundByUsage(packageName: String): Boolean {
+            val ctx = appContext ?: return false
+            return try {
+                val um = ctx.getSystemService(Context.USAGE_STATS_SERVICE)
+                    as android.app.usage.UsageStatsManager
+                val end = System.currentTimeMillis()
+                val events = um.queryEvents(end - 2000L, end)
+                val ev = android.app.usage.UsageEvents.Event()
+                var foregrounding: String? = null
+                while (events.hasNextEvent()) {
+                    events.getNextEvent(ev)
+                    if (ev.eventType == android.app.usage.UsageEvents.Event.MOVE_TO_FOREGROUND ||
+                        ev.eventType == android.app.usage.UsageEvents.Event.ACTIVITY_RESUMED
+                    ) {
+                        foregrounding = ev.packageName
+                    }
+                }
+                packageName == foregrounding
+            } catch (_: Exception) {
+                false
+            }
         }
 
         /** Window package names currently visible, for diagnostics. */

@@ -141,11 +141,19 @@ class KeepAliveService : Service() {
 
     private fun startWatchdog() {
         watchdogJob = scope.launch {
+            // Check once immediately: when the framework restarts this service after a
+            // process-kill, a11y is almost always unwound too, so don't wait 10s to fix it.
+            runWatchdogPass()
             while (isActive) {
                 delay(WATCHDOG_INTERVAL_MS)
+                runWatchdogPass()
+            }
+        }
+    }
 
-                val accEnabled = isAccessibilityServiceEnabled()
-                AccessibilityNotifier.clear(this@KeepAliveService)
+    private suspend fun runWatchdogPass() {
+        val accEnabled = isAccessibilityServiceEnabled()
+        AccessibilityNotifier.clear(this@KeepAliveService)
 
                 if (!accEnabled) {
                     rebindAttempts++
@@ -170,7 +178,7 @@ class KeepAliveService : Service() {
                             }
                             rebindAttempts = 0
                             delay(5 * 60_000L)
-                            continue
+                            return@runWatchdogPass
                         }
                     }
 
@@ -189,9 +197,7 @@ class KeepAliveService : Service() {
                 }
 
                 val manager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
-                manager.notify(NOTIFICATION_ID, buildNotification())
-            }
-        }
+        manager.notify(NOTIFICATION_ID, buildNotification())
     }
 
     // === Accessibility Detection ===

@@ -5,6 +5,7 @@ import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.provider.Settings
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.automate.AutoMateApp
@@ -36,6 +37,9 @@ class TaskRunner @Inject constructor(
     private var metroJob: Job? = null
     private var endOfDayCutoffJob: Job? = null
 
+    /** Previous SCREEN_OFF_TIMEOUT while a flow has it boosted; -1 when not boosted. */
+    private var screenTimeoutBeforeFlow = -1
+
     companion object {
         /**
          * Verifies the full flow without submitting attendance. Set via the SET_DRY_RUN
@@ -51,6 +55,9 @@ class TaskRunner @Inject constructor(
         private const val BEEHIVE_ACTIVITY = "com.tns.NativeScriptActivity"
         private const val PERMISSION_CONTROLLER = "com.android.permissioncontroller"
         private const val EOD_CUTOFF_HOUR = 20
+
+        /** Screen-off timeout used while automation is driving the phone. */
+        private const val AUTOMATION_SCREEN_TIMEOUT_MS = 30 * 60_000L
 
         // Beehive detection keywords — any of these on screen means Beehive is loaded
         private val BEEHIVE_INDICATORS = listOf(
@@ -640,6 +647,18 @@ class TaskRunner @Inject constructor(
     }
 
     private suspend fun executeTimeInFlow(accountId: Long) {
+        // Automation depends on the phone staying awake and unlocked for the whole flow.
+        // WRITE_SETTINGS is now granted, so raise the screen-off timeout and put it back
+        // afterwards rather than asking the user to change it by hand.
+        boostScreenAwake()
+        try {
+            runTimeInFlowAttempts(accountId)
+        } finally {
+            restoreScreenAwake()
+        }
+    }
+
+    private suspend fun runTimeInFlowAttempts(accountId: Long) {
         // Launching and reading are the two points where the process can be killed. Each
         // gets a bounded retry against a freshly re-bound service rather than a stall.
         repeat(3) { attempt ->
@@ -761,6 +780,37 @@ class TaskRunner @Inject constructor(
                 delay(1500)
                 return@repeat
             }
+        }
+    }
+
+    // === Screen Awake Management (WRITE_SETTINGS is granted) ===
+
+    /** Raise the screen-off timeout before automation so the keyguard can't win mid-flow. */
+    private fun boostScreenAwake() {
+        try {
+            val resolver = context.contentResolver
+            val current = Settings.System.getInt(resolver, Settings.System.SCREEN_OFF_TIMEOUT)
+            if (current < AUTOMATION_SCREEN_TIMEOUT_MS) {
+                screenTimeoutBeforeFlow = current
+                Settings.System.putInt(
+                    resolver, Settings.System.SCREEN_OFF_TIMEOUT, AUTOMATION_SCREEN_TIMEOUT_MS
+                )
+                Log.i(TAG, "Screen timeout boosted for automation ($current -> ${AUTOMATION_SCREEN_TIMEOUT_MS}ms)")
+            }
+        } catch (e: Exception) {
+            Log.d(TAG, "Could not boost screen timeout: ${e.message}")
+        }
+    }
+
+    private fun restoreScreenAwake() {
+        val previous = screenTimeoutBeforeFlow
+        if (previous <= 0) return
+        screenTimeoutBeforeFlow = -1
+        try {
+            Settings.System.putInt(context.contentResolver, Settings.System.SCREEN_OFF_TIMEOUT, previous)
+            Log.i(TAG, "Screen timeout restored to ${previous}ms")
+        } catch (e: Exception) {
+            Log.d(TAG, "Could not restore screen timeout: ${e.message}")
         }
     }
 
