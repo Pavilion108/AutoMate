@@ -693,7 +693,15 @@ class TaskRunner @Inject constructor(
                 return@repeat
             }
 
-            // Sign in only when genuinely on the login screen.
+            // Sign in only when genuinely on the login screen. On a cold start Beehive
+            // renders the employee-id field ("E0099") well before the SIGN IN button, so
+            // classify only once the page has settled: misreading a still-loading login
+            // page as "already signed in" skips authentication and lands on a screen
+            // without any TIME IN node.
+            for (i in 1..8) {
+                if (isLoginScreen(service) || isDashboardVisible(service)) break
+                delay(1500)
+            }
             if (isLoginScreen(service)) {
                 if (!clickSignIn(service)) {
                     return@repeat
