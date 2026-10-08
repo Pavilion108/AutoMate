@@ -592,12 +592,14 @@ class TaskRunner @Inject constructor(
 
     private fun isDashboardVisible(service: AutoMateAccessibilityService): Boolean {
         val text = service.getScreenTextFor(BEEHIVE_PACKAGE)
+        // "MY TEAM" is deliberately absent: it is a nav tab rendered on every Beehive
+        // screen, so it cannot tell the attendance dashboard apart from the home menu.
         return text.contains("Hi,", ignoreCase = true) ||
-            text.contains("MY TEAM", ignoreCase = true) ||
             text.contains("TIME IN", ignoreCase = true) ||
             text.contains("TIME OUT", ignoreCase = true) ||
             text.contains("IN TIME", ignoreCase = true) ||
-            text.contains("OUT TIME", ignoreCase = true)
+            text.contains("OUT TIME", ignoreCase = true) ||
+            text.contains("Quick info", ignoreCase = true)
     }
 
     /**
