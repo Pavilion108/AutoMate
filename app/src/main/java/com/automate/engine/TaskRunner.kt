@@ -793,7 +793,7 @@ class TaskRunner @Inject constructor(
             if (current < AUTOMATION_SCREEN_TIMEOUT_MS) {
                 screenTimeoutBeforeFlow = current
                 Settings.System.putInt(
-                    resolver, Settings.System.SCREEN_OFF_TIMEOUT, AUTOMATION_SCREEN_TIMEOUT_MS
+                    resolver, Settings.System.SCREEN_OFF_TIMEOUT, AUTOMATION_SCREEN_TIMEOUT_MS.toInt()
                 )
                 Log.i(TAG, "Screen timeout boosted for automation ($current -> ${AUTOMATION_SCREEN_TIMEOUT_MS}ms)")
             }
