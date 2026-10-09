@@ -141,7 +141,7 @@ class TriggerManager @Inject constructor(
                 Geofence.GEOFENCE_TRANSITION_ENTER or
                 Geofence.GEOFENCE_TRANSITION_EXIT
             )
-            .setNotificationResponsiveness(10_000) // 10 seconds — fast detection
+            .setNotificationResponsiveness(3_000) // 3 seconds — fast crossing responses
             .build()
 
         val request = GeofencingRequest.Builder()

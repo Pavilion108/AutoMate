@@ -93,29 +93,31 @@ class KeepAliveService : Service() {
             override fun onProviderDisabled(provider: String) {}
         }
 
-        // GPS at 10s with a 5m minimum movement gate. True 3-second raw GPS polling was
-        // the biggest battery and MIUI-kill target: it kept the GPS radio hot all day
-        // every day. Network location below stays at 5s for immediate indoor fixes, so
-        // geofence checks still resolve quickly without burning the GPS radio.
+        // GPS at 3s with a 2m minimum movement gate for near-instant fence responses on
+        // active days (armed/exit-watch). Polling is only ever running while the day is
+        // live, so the battery cost is confined to the commute and the working hours.
+        // The previous 10s/5m cadence meant a crossing could wait up to 10s after the
+        // vehicle passed the boundary; 3s keeps detection at or under a couple of ticks.
         @Suppress("MissingPermission")
         locationManager?.requestLocationUpdates(
             LocationManager.GPS_PROVIDER,
-            10_000L,
-            5f,
+            3_000L,
+            2f,
             gpsListener!!
         )
 
-        // Also request network location as backup for indoor
+        // Network location stays as the immediate indoor backup; 2s keeps entry checks
+        // resolving quickly near the office even before a GPS fix locks.
         @Suppress("MissingPermission")
         locationManager?.requestLocationUpdates(
             LocationManager.NETWORK_PROVIDER,
-            5000L,
+            2_000L,
             0f,
             gpsListener!!
         )
 
         isLocationTracking = true
-        Log.i(TAG, "Foreground GPS location tracking started (GPS 10s/5m, network 5s)")
+        Log.i(TAG, "Foreground GPS location tracking started (GPS 3s/2m, network 2s)")
     }
 
     private fun stopForegroundLocationTracking() {
