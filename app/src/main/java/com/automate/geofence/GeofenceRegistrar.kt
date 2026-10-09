@@ -47,7 +47,7 @@ class GeofenceRegistrar @Inject constructor(
                         Geofence.GEOFENCE_TRANSITION_ENTER or
                         Geofence.GEOFENCE_TRANSITION_EXIT
                     )
-                    .setNotificationResponsiveness(300_000)
+                    .setNotificationResponsiveness(10_000) // 10 seconds — fast human-scale detection
                     .build()
             }
 

@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.util.Log
+import com.automate.engine.ScheduleReasoning
 import com.automate.engine.TaskRunner
 import com.automate.engine.VariableStore
 import com.automate.engine.TriggerManager
@@ -211,9 +212,14 @@ class GeofenceBroadcastReceiver : BroadcastReceiver() {
         val armed = variableStore.isArmed()
         val timedInToday = variableStore.isTimedInToday()
 
-        if (armed && !timedInToday) {
-            Log.i(TAG, "Armed and not timed in - starting time-in flow")
+        if (ScheduleReasoning.shouldAutoClockIn(armed, timedInToday)) {
+            Log.i(TAG, "Arrived at the office and due to clock in - starting time-in flow")
             taskRunner.startTimeInFlow()
+        } else {
+            Log.i(
+                TAG,
+                "Arrival ignored (armed=$armed timedIn=$timedInToday at ${ScheduleReasoning.calendarNow().time})"
+            )
         }
     }
 
@@ -221,9 +227,14 @@ class GeofenceBroadcastReceiver : BroadcastReceiver() {
         val exitWatch = variableStore.isExitWatch()
         val timedInToday = variableStore.isTimedInToday()
 
-        if (exitWatch && timedInToday) {
-            Log.i(TAG, "Exit watch active and timed in - starting time-out flow")
+        if (ScheduleReasoning.shouldAutoClockOut(variableStore.isArmed(), timedInToday, exitWatch)) {
+            Log.i(TAG, "Left the fence on a working day - starting time-out flow")
             taskRunner.performTimeOut()
+        } else {
+            Log.i(
+                TAG,
+                "Exit ignored (timedIn=$timedInToday exitWatch=$exitWatch at ${ScheduleReasoning.calendarNow().time})"
+            )
         }
     }
 

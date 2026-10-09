@@ -47,15 +47,20 @@ class AutoMateApp : Application() {
             val triggerManager = entryPoint.triggerManager()
             CoroutineScope(Dispatchers.IO + SupervisorJob()).launch {
                 try {
+                    // The fence is cheap (Play Services does the geolocation math) and is
+                    // what wakes the app when a person crosses into the office on foot, by
+                    // car or on a bike. It must be alive even on days that were never
+                    // armed, so it is registered first, unconditionally.
+                    triggerManager.enableGeofences()
+
                     if (!triggerManager.isArmed()) {
-                        Log.i(TAG, "Idle (not armed) — skipping GPS, geofences and watchdog")
+                        Log.i(TAG, "Idle (not armed) — office fence active, skipping GPS tracking and watchdog")
                         return@launch
                     }
                     // The watchdog only exists to keep the accessibility service bound while
                     // automation is live, so it is armed-only too.
                     AccessibilityWatchdogWorker.enqueue(applicationContext)
                     triggerManager.startLocationTracking()
-                    triggerManager.enableGeofences()
                 } catch (e: Exception) {
                     Log.e(TAG, "Failed to restore location automation", e)
                 }

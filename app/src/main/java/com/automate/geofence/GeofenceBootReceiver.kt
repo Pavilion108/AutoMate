@@ -26,24 +26,29 @@ class GeofenceBootReceiver : BroadcastReceiver() {
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action == Intent.ACTION_BOOT_COMPLETED ||
-            intent.action == "android.intent.action.QUICKBOOT_POWERON") {
-            Log.i(TAG, "Device booted, starting services")
+        when (intent.action) {
+            Intent.ACTION_BOOT_COMPLETED,
+            "android.intent.action.QUICKBOOT_POWERON",
+            Intent.ACTION_MY_PACKAGE_REPLACED -> {
+                Log.i(TAG, "Re-registering geofences (reason=${intent.action})")
 
-            scope.launch {
-                // Boot must not start anything on a non-office day. The armed flag is the
-                // only thing that decides whether AutoMate is allowed to run today, so it
-                // is read before any service, worker or geofence is created.
-                val armed = variableStore.isArmed()
-                if (!armed) {
-                    Log.i(TAG, "Boot: not armed, staying idle")
-                    return@launch
+                scope.launch {
+                    // The office fence must exist from the moment the device is usable
+                    // again, so the app can wake itself the first time the user crosses
+                    // it: even on a day that was never armed. Signing an APK reinstalls
+                    // the app (MY_PACKAGE_REPLACED), which Android uses to drop geofence
+                    // registrations — this receiver puts them back.
+                    geofenceRegistrar.reRegisterAllGeofences()
+
+                    val armed = variableStore.isArmed()
+                    if (armed) {
+                        Log.i(TAG, "Boot: armed, restoring location automation")
+                        KeepAliveService.start(context)
+                        AccessibilityWatchdogWorker.enqueue(context)
+                    } else {
+                        Log.i(TAG, "Boot: not armed — fence active, staying otherwise idle")
+                    }
                 }
-
-                Log.i(TAG, "Boot: armed, restoring location automation")
-                KeepAliveService.start(context)
-                AccessibilityWatchdogWorker.enqueue(context)
-                geofenceRegistrar.reRegisterAllGeofences()
             }
         }
     }

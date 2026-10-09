@@ -85,7 +85,10 @@ class TriggerManager @Inject constructor(
             }
         }
 
-        if (variableStore.isTimedInToday()) return
+        if (!ScheduleReasoning.shouldAutoClockIn(variableStore.isArmed(), variableStore.isTimedInToday())) {
+            Log.i(TAG, "Already-inside check skipped (outside arrival window/workday or already timed in)")
+            return
+        }
 
         Log.i(TAG, "Checking geofence: current=${currentLocation.first},${currentLocation.second}, armed=${variableStore.isArmed()}, timedIn=${variableStore.isTimedInToday()}")
 
@@ -281,7 +284,9 @@ class TriggerManager @Inject constructor(
     private val GEOFENCE_ENTRY_COOLDOWN_MS = 15_000L
 
     private suspend fun checkGeofenceEntry(currentLocation: Location) {
-        if (variableStore.isTimedInToday()) return
+        if (!ScheduleReasoning.shouldAutoClockIn(variableStore.isArmed(), variableStore.isTimedInToday())) {
+            return
+        }
 
         // Bad accuracy would fire a time-in while the user is still walking to the office.
         if (currentLocation.hasAccuracy() && currentLocation.accuracy > 100f) {
@@ -324,9 +329,10 @@ class TriggerManager @Inject constructor(
 
     private suspend fun checkDistanceFromTimeInLocation(currentLocation: Location) {
         val exitWatch = variableStore.isExitWatch()
-        if (!exitWatch) return
+        val armed = variableStore.isArmed()
+        val timedInToday = variableStore.isTimedInToday()
 
-        if (!variableStore.isTimedInToday()) return
+        if (!ScheduleReasoning.shouldAutoClockOut(armed, timedInToday, exitWatch)) return
 
         val locations = try {
             geofenceLocationDao.getAllLocations().first()
