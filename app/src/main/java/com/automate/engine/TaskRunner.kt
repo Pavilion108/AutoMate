@@ -52,6 +52,10 @@ class TaskRunner @Inject constructor(
 
         private const val TAG = "TaskRunner"
         private const val BEEHIVE_PACKAGE = "com.app.beehivehrms"
+        // User-marked TIME IN spot: on the punch-columns dashboard the button sits 104px
+        // right of the IN card's centre (marked live on a 720x1650 dump).
+        private const val IN_TAP_BIAS_DX = 104
+        private const val IN_TAP_BIAS_DY = 0
         private const val BEEHIVE_ACTIVITY = "com.tns.NativeScriptActivity"
         private const val PERMISSION_CONTROLLER = "com.android.permissioncontroller"
         private const val EOD_CUTOFF_HOUR = 20
@@ -593,7 +597,13 @@ class TaskRunner @Inject constructor(
         if (r.top < 0) r.top = 0
         if (r.right > display.widthPixels) r.right = display.widthPixels
         if (r.bottom > display.heightPixels) r.bottom = display.heightPixels
-        return android.graphics.Point(r.centerX(), r.centerY())
+        // The user marked the venue's actual TIME IN button on a 720x1650 live dump and
+        // it sits 104px right of the IN label card centre on the punch-columns layout,
+        // so the flow biases the IN tap to that spot. OUT keeps the symmetric card
+        // centre until its button is marked the same way.
+        val dx = if (which == "IN") IN_TAP_BIAS_DX else 0
+        val dy = if (which == "IN") IN_TAP_BIAS_DY else 0
+        return android.graphics.Point(r.centerX() + dx, r.centerY() + dy)
     }
 
     // === Smart Time-In Flow ===
