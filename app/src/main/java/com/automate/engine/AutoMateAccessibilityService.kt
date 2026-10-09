@@ -218,8 +218,13 @@ class AutoMateAccessibilityService : AccessibilityService() {
         if (match && !excludeContaining.any { nodeText.contains(it, ignoreCase = true) }) {
             val r = android.graphics.Rect()
             node.getBoundsInScreen(r)
-            val visible = node.isVisibleToUser && r.width() > 0 && r.height() > 0
-            if (visible) {
+            // isVisibleToUser is deliberately ignored here. A transient overlay/top window
+            // (even a 1x1, FLAG_NOT_TOUCHABLE one) makes the framework report every
+            // underneath node as not visible, which would hide real, tappable WebView
+            // buttons (e.g. Beehive's TIME IN) from the automation. Positive bounds on a
+            // node whose text matches is enough to tap it safely.
+            val onScreen = r.width() > 0 && r.height() > 0
+            if (onScreen) {
                 out.add(node)
                 // A clickable ancestor is the real tap target; stop descending.
                 if (node.isClickable) return
