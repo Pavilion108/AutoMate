@@ -569,6 +569,33 @@ class TaskRunner @Inject constructor(
             ?: service.findActionableNode(label, exact = false)
     }
 
+    /**
+     * The real tap target is the whole punch card, not the label text: the recorded
+     * value sits ABOVE the label, so the label's own center lands low on the card.
+     * Widening the matched bounds upward (into the value) and around by a margin makes
+     * the tap land on the middle of the card — a "big area" tap that stays tolerant of
+     * a few pixels of layout drift on either column or either Beehive version.
+     */
+    private suspend fun findAttendanceTapPoint(
+        service: AutoMateAccessibilityService,
+        which: String
+    ): android.graphics.Point? {
+        val node = findAttendanceNode(service, which) ?: return null
+        val r = android.graphics.Rect()
+        node.getBoundsInScreen(r)
+        if (r.width() <= 0 || r.height() <= 0) return null
+        r.top -= 40
+        r.bottom += 10
+        r.left -= 20
+        r.right += 20
+        val display = service.resources.displayMetrics
+        if (r.left < 0) r.left = 0
+        if (r.top < 0) r.top = 0
+        if (r.right > display.widthPixels) r.right = display.widthPixels
+        if (r.bottom > display.heightPixels) r.bottom = display.heightPixels
+        return android.graphics.Point(r.centerX(), r.centerY())
+    }
+
     // === Smart Time-In Flow ===
 
     /** Resolves the bound service, waiting briefly for the framework to connect it. */
@@ -764,12 +791,10 @@ class TaskRunner @Inject constructor(
             // Dry run proves the whole path — wake, launch, sign in, find the button —
             // without submitting anything. Used for verification on a live account.
             if (isDryRun()) {
-                val probe = findAttendanceNode(service, "IN")
+                val probe = findAttendanceTapPoint(service, "IN")
                 if (probe != null) {
-                    val r = android.graphics.Rect()
-                    probe.getBoundsInScreen(r)
-                    Log.i(TAG, "DRY RUN: would tap TIME IN at ${r.centerX()},${r.centerY()} size=${r.width()}x${r.height()}")
-                    showStatusNotification("Dry run", "Beehive ready. TIME IN is at ${r.centerX()},${r.centerY()}.")
+                    Log.i(TAG, "DRY RUN: would tap TIME IN at ${probe.x},${probe.y} (punch-card center)")
+                    showStatusNotification("Dry run", "Beehive ready. TIME IN is at ${probe.x},${probe.y}.")
                 } else {
                     Log.w(TAG, "DRY RUN: reached dashboard but TIME IN was not actionable")
                     showStatusNotification("Dry run", "Reached dashboard, TIME IN not found.")
@@ -782,10 +807,14 @@ class TaskRunner @Inject constructor(
                 // Re-resolve the node rather than caching: a dead service throws on every
                 // use, so each tap attempt must start from a bound service.
                 val live = awaitBoundService() ?: return@repeat
-                val target = findAttendanceNode(live, "IN")
-                if (target != null) {
-                    Log.i(TAG, "Found TIME IN (attempt $tapAttempt), clicking")
-                    clicked = live.clickNodeRobustly(target)
+                val point = findAttendanceTapPoint(live, "IN")
+                val node = if (point == null) findAttendanceNode(live, "IN") else null
+                if (point != null) {
+                    Log.i(TAG, "Tapping TIME IN card at ${point.x},${point.y} (attempt $tapAttempt)")
+                    live.tapAtCoordinates(point.x, point.y)
+                    clicked = true
+                } else if (node != null) {
+                    clicked = live.clickNodeRobustly(node)
                 } else {
                     Log.w(TAG, "TIME IN not found (attempt $tapAttempt); screen=${live.getScreenTextFor(BEEHIVE_PACKAGE).take(200)}")
                 }
@@ -1080,10 +1109,14 @@ class TaskRunner @Inject constructor(
 
             var clicked = false
             for (attempt in 1..3) {
-                val target = findAttendanceNode(service, "OUT")
-                if (target != null) {
-                    Log.i(TAG, "Found TIME OUT (attempt $attempt), clicking")
-                    clicked = service.clickNodeRobustly(target)
+                val point = findAttendanceTapPoint(service, "OUT")
+                val node = if (point == null) findAttendanceNode(service, "OUT") else null
+                if (point != null) {
+                    Log.i(TAG, "Tapping TIME OUT card at ${point.x},${point.y} (attempt $attempt)")
+                    service.tapAtCoordinates(point.x, point.y)
+                    clicked = true
+                } else if (node != null) {
+                    clicked = service.clickNodeRobustly(node)
                 } else {
                     Log.w(TAG, "TIME OUT not found (attempt $attempt); screen=${service.getScreenTextFor(BEEHIVE_PACKAGE).take(200)}")
                 }
