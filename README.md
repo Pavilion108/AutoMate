@@ -103,3 +103,4 @@ This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
 ## Disclaimer
 
 This app is for educational and personal use only. Use responsibly and in accordance with the terms of service of the apps you automate.
+
