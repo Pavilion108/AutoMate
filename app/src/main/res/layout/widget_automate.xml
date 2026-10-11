@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="#1A1A1A"
+    android:orientation="horizontal"
+    android:padding="8dp">
+
+    <TextView
+        android:id="@+id/widget_title"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:text="AutoMate"
+        android:textColor="#FFFFFF"
+        android:textSize="14sp"
+        android:layout_gravity="center_vertical" />
+
+    <Button
+        android:id="@+id/widget_arm"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="Arm"
+        android:textColor="#FFFFFF"
+        android:backgroundTint="#4CAF50"
+        android:textSize="12sp"
+        android:layout_marginStart="4dp" />
+
+    <Button
+        android:id="@+id/widget_disarm"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="Disarm"
+        android:textColor="#FFFFFF"
+        android:backgroundTint="#F44336"
+        android:textSize="12sp"
+        android:layout_marginStart="4dp" />
+
+    <Button
+        android:id="@+id/widget_refresh"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="Update"
+        android:textColor="#FFFFFF"
+        android:backgroundTint="#2196F3"
+        android:textSize="12sp"
+        android:layout_marginStart="4dp" />
+</LinearLayout>
