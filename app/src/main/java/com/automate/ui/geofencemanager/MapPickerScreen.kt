@@ -1,6 +1,5 @@
 package com.automate.ui.geofencemanager
 
-import android.app.Activity
 import android.content.Context
 import android.location.LocationManager
 import androidx.compose.foundation.layout.Arrangement
@@ -39,12 +38,13 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
 import org.osmdroid.config.Configuration
+import org.osmdroid.events.MapEventsReceiver
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.MapEventsOverlay
-import org.osmdroid.views.overlay.MapEventsReceiver
 import org.osmdroid.views.overlay.Polygon
 import kotlin.math.cos
 import kotlin.math.sin
@@ -105,7 +105,7 @@ fun MapPickerScreen(
     var name by remember { mutableStateOf("") }
     val mapRef = remember { MapRef() }
 
-    val lifecycle = (context as? Activity)?.lifecycle
+    val lifecycle = (context as? LifecycleOwner)?.lifecycle
     DisposableEffect(lifecycle) {
         var attachedHolder: MapHolder? = null
         val observer = LifecycleEventObserver { _, event ->
@@ -181,9 +181,10 @@ fun MapPickerScreen(
                             override fun doubleTapHelper(p: GeoPoint): Boolean = false
                         })
                     )
-                    holder
+                    mapView
                 },
-                update = { holder ->
+                update = { _ ->
+                    val holder = mapRef.holder ?: return@AndroidView
                     val c = centerState.value
                     if (c != null) {
                         holder.boundary.points = circlePoints(c, radius.toDouble())
