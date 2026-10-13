@@ -17,6 +17,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 @Composable
 fun GeofenceManagerScreen(
     onNavigateBack: () -> Unit,
+    onOpenMap: () -> Unit,
     viewModel: GeofenceManagerViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsState()
@@ -30,12 +31,17 @@ fun GeofenceManagerScreen(
                     IconButton(onClick = onNavigateBack) {
                         Icon(Icons.Default.ArrowBack, "Back")
                     }
+                },
+                actions = {
+                    IconButton(onClick = { showAddDialog = true }) {
+                        Icon(Icons.Default.Edit, "Add by coordinates")
+                    }
                 }
             )
         },
         floatingActionButton = {
-            FloatingActionButton(onClick = { showAddDialog = true }) {
-                Icon(Icons.Default.Add, "Add Location")
+            FloatingActionButton(onClick = onOpenMap) {
+                Icon(Icons.Default.Map, "Pick location on map")
             }
         }
     ) { padding ->
@@ -52,7 +58,7 @@ fun GeofenceManagerScreen(
                 item {
                     Card(modifier = Modifier.fillMaxWidth()) {
                         Text(
-                            "No locations configured. Tap + to add your office location.",
+                            "No locations configured. Tap + to pick your office on a map.",
                             modifier = Modifier.padding(16.dp)
                         )
                     }

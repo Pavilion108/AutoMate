@@ -7,6 +7,7 @@ import androidx.navigation.compose.composable
 import com.automate.ui.dashboard.DashboardScreen
 import com.automate.ui.taskeditor.TaskEditorScreen
 import com.automate.ui.geofencemanager.GeofenceManagerScreen
+import com.automate.ui.geofencemanager.MapPickerScreen
 import com.automate.ui.accounts.AccountsScreen
 import com.automate.ui.settings.SettingsScreen
 import com.automate.ui.setup.SetupWizardScreen
@@ -18,6 +19,7 @@ sealed class Screen(val route: String) {
         fun createRoute(taskId: Long = -1) = "task_editor/$taskId"
     }
     data object GeofenceManager : Screen("geofence_manager")
+    data object MapPicker : Screen("map_picker")
     data object Accounts : Screen("accounts")
     data object Settings : Screen("settings")
     data object Setup : Screen("setup")
@@ -60,6 +62,13 @@ fun AppNavHost(navController: NavHostController) {
 
         composable(Screen.GeofenceManager.route) {
             GeofenceManagerScreen(
+                onNavigateBack = { navController.popBackStack() },
+                onOpenMap = { navController.navigate(Screen.MapPicker.route) }
+            )
+        }
+
+        composable(Screen.MapPicker.route) {
+            MapPickerScreen(
                 onNavigateBack = { navController.popBackStack() }
             )
         }

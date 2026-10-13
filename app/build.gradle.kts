@@ -132,6 +132,9 @@ dependencies {
     // Location / Geofencing
     implementation("com.google.android.gms:play-services-location:21.3.0")
 
+    // Map picker for marking geofence radius (OSM tiles, no API key)
+    implementation("org.osmdroid:osmdroid-android:6.1.18")
+
     // JSON
     implementation("com.google.code.gson:gson:2.11.0")
 

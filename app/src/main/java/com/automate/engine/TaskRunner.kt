@@ -31,6 +31,9 @@ class TaskRunner @Inject constructor(
 ) {
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private var notificationId = 2000
+    private var morningPromptNotifId = -1
+    private var metroPromptNotifId = -1
+    private var timeOutPromptNotifId = -1
     private var timeInJob: Job? = null
     private var timeOutJob: Job? = null
     private var popupHandlerJob: Job? = null
@@ -117,11 +120,14 @@ class TaskRunner @Inject constructor(
             .build()
 
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        cancelPrompt(morningPromptNotifId)
+        morningPromptNotifId = notificationId
         manager.notify(notificationId++, notification)
         Log.i(TAG, "Morning prompt sent")
     }
 
     fun handleMorningResponse(goingToWork: Boolean) {
+        cancelPrompt(morningPromptNotifId)
         scope.launch {
             if (goingToWork) {
                 armForToday()
@@ -277,11 +283,14 @@ class TaskRunner @Inject constructor(
             .build()
 
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        cancelPrompt(metroPromptNotifId)
+        metroPromptNotifId = notificationId
         manager.notify(notificationId++, notification)
         Log.i(TAG, "Metro prompt sent")
     }
 
     fun handleMetroPromptResponse(needMetro: Boolean) {
+        cancelPrompt(metroPromptNotifId)
         scope.launch {
             if (needMetro) {
                 Log.i(TAG, "User needs metro ticket - starting booking flow")
@@ -1065,10 +1074,13 @@ class TaskRunner @Inject constructor(
             .build()
 
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        cancelPrompt(timeOutPromptNotifId)
+        timeOutPromptNotifId = notificationId
         manager.notify(notificationId++, notification)
     }
 
     fun handleTimeOutResponse(watchLocation: Boolean) {
+        cancelPrompt(timeOutPromptNotifId)
         scope.launch {
             if (watchLocation) {
                 Log.i(TAG, "User wants location watching - enabling exit watch")
@@ -1264,6 +1276,11 @@ class TaskRunner @Inject constructor(
             ConstraintOperator.LESS_THAN -> (value.toDoubleOrNull() ?: 0.0) < (constraint.value.toDoubleOrNull() ?: 0.0)
             ConstraintOperator.CONTAINS -> value.contains(constraint.value, ignoreCase = true)
         }
+    }
+
+    private fun cancelPrompt(id: Int) {
+        if (id == -1) return
+        (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(id)
     }
 
     private fun showStatusNotification(title: String, text: String) {
