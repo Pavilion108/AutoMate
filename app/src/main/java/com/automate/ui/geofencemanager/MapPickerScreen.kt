@@ -178,7 +178,10 @@ fun MapPickerScreen(
                                 return true
                             }
 
-                            override fun doubleTapHelper(p: GeoPoint): Boolean = false
+                            override fun longPressHelper(p: GeoPoint): Boolean {
+                                cs.value = p
+                                return true
+                            }
                         })
                     )
                     mapView
