@@ -30,6 +30,7 @@ fun DashboardScreen(
     onNavigateToAccounts: () -> Unit,
     onNavigateToSettings: () -> Unit,
     onNavigateToMetroTicket: () -> Unit,
+    onNavigateToVoice: () -> Unit,
     viewModel: DashboardViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsState()
@@ -134,6 +135,20 @@ fun DashboardScreen(
                         icon = Icons.Default.ConfirmationNumber,
                         label = "Metro Ticket",
                         onClick = onNavigateToMetroTicket
+                    )
+                }
+            }
+
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    QuickActionButton(
+                        modifier = Modifier.weight(1f),
+                        icon = Icons.Default.Mic,
+                        label = "Voice",
+                        onClick = onNavigateToVoice
                     )
                 }
             }

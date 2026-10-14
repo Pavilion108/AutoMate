@@ -20,6 +20,7 @@ sealed class Screen(val route: String) {
     }
     data object GeofenceManager : Screen("geofence_manager")
     data object MapPicker : Screen("map_picker")
+    data object Voice : Screen("voice")
     data object Accounts : Screen("accounts")
     data object Settings : Screen("settings")
     data object Setup : Screen("setup")
@@ -48,6 +49,9 @@ fun AppNavHost(navController: NavHostController) {
                 },
                 onNavigateToMetroTicket = {
                     navController.navigate(Screen.MetroTicket.route)
+                },
+                onNavigateToVoice = {
+                    navController.navigate(Screen.Voice.route)
                 }
             )
         }
@@ -69,6 +73,12 @@ fun AppNavHost(navController: NavHostController) {
 
         composable(Screen.MapPicker.route) {
             MapPickerScreen(
+                onNavigateBack = { navController.popBackStack() }
+            )
+        }
+
+        composable(Screen.Voice.route) {
+            com.automate.ui.voice.VoiceScreen(
                 onNavigateBack = { navController.popBackStack() }
             )
         }

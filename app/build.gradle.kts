@@ -144,6 +144,11 @@ dependencies {
     // Coroutines
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
+    // Voice agent: local STT (sherpa-onnx, whisper ggml) + local LLM (LiteRT-LM)
+    implementation("com.github.k2-fsa.sherpa-onnx:sherpa-onnx:v1.13.5")
+    implementation("com.google.ai.edge.litertlm:litertlm-android:0.18.0")
+    implementation("org.apache.commons:commons-compress:1.27.1")
+
     // Testing
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
