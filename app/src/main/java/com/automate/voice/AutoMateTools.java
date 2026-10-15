@@ -89,6 +89,19 @@ public class AutoMateTools implements ToolSet {
         }
     }
 
+    @Tool(description = "Launch another Android app by package name (e.g. 'com.google.android.gm', 'com.whatsapp').")
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> launchApp(
+            @ToolParam(description = "Package name to launch") String packageName) {
+        return block(c -> bridge.launchApp(packageName, (Continuation) c));
+    }
+
+    @Tool(description = "Check if the current GPS location is inside the radius of a saved geofence.")
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> isInsideGeofence(
+            @ToolParam(description = "Geofence/location name to check") String name) {
+        return block(c -> bridge.isInsideGeofence(name, (Continuation) c));
+    }
     interface SuspendCallable<T> {
         Object call(Continuation<T> continuation);
     }

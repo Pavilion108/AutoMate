@@ -16,8 +16,13 @@ android {
         applicationId = "com.automate"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "2.0.0"
+        versionCode = 3
+        versionName = "2.2.0"
+
+        // arm64-v8a only: device is SD680 arm64. Cuts native-lib APK size ~4x.
+        ndk {
+            abiFilters += listOf("arm64-v8a")
+        }
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

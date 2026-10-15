@@ -1,9 +1,13 @@
 package com.automate.voice
 
+import android.content.Context
+import android.content.Intent
+import android.location.Location
 import com.automate.engine.TaskRunner
 import com.automate.engine.TriggerManager
 import com.automate.engine.VariableStore
 import com.automate.domain.repository.TaskRepository
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.first
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -15,6 +19,7 @@ import javax.inject.Singleton
  */
 @Singleton
 class StatusBridge @Inject constructor(
+    @ApplicationContext private val context: Context,
     private val taskRunner: TaskRunner,
     private val triggerManager: TriggerManager,
     private val variableStore: VariableStore,
@@ -66,5 +71,50 @@ class StatusBridge @Inject constructor(
     suspend fun addOfficeLocation(name: String, latitude: Double, longitude: Double, radiusMeters: Float): Map<String, Any> {
         triggerManager.addGeofence(name, latitude, longitude, radiusMeters)
         return mapOf("ok" to true, "name" to name)
+    }
+
+    suspend fun launchApp(packageName: String): Map<String, Any> {
+        return try {
+            val pm = context.packageManager
+            val intent = pm.getLaunchIntentForPackage(packageName)
+                ?: Intent(Intent.ACTION_VIEW).apply {
+                    setPackage(packageName)
+                }
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(intent)
+            mapOf("ok" to true, "packageName" to packageName)
+        } catch (e: Exception) {
+            mapOf("ok" to false, "error" to (e.message ?: "unknown"))
+        }
+    }
+
+    suspend fun isInsideGeofence(name: String): Map<String, Any> {
+        val loc = triggerManager.getLastKnownLocation()
+            ?: triggerManager.getLastKnownLocation().takeIf { false }
+        // try to get fresh
+        val loc2 = loc ?: run {
+            triggerManager.forceLocationUpdate()
+            triggerManager.getLastKnownLocation()
+        }
+        val locations = repository.getAllLocations().first()
+        val target = locations.find { it.name.equals(name, ignoreCase = true) }
+        if (loc2 == null) return mapOf("ok" to false, "error" to "no_location")
+        if (target == null) return mapOf("ok" to false, "error" to "not_found")
+        val currentLoc = Location("current").apply {
+            latitude = loc2.first
+            longitude = loc2.second
+        }
+        val targetLoc = Location("target").apply {
+            latitude = target.latitude
+            longitude = target.longitude
+        }
+        val distance = currentLoc.distanceTo(targetLoc)
+        val inside = distance <= target.radiusMeters
+        return mapOf(
+            "ok" to true,
+            "inside" to inside,
+            "distanceMeters" to distance,
+            "name" to target.name
+        )
     }
 }
