@@ -60,9 +60,9 @@ class ModelDownloader @Inject constructor(
             name = "Speech recognition (whisper tiny.en)",
             url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-whisper-tiny.en.tar.bz2",
             fileName = "sherpa-onnx-whisper-tiny.en.tar.bz2",
-            sizeBytes = 77_000_000L,
+            sizeBytes = 118_071_777L,
             extractTarBz2 = true,
-            readyMarker = "stt/tokens.txt"
+            readyMarker = "stt/tiny.en-tokens.txt"
         ),
         ModelEntry(
             id = "llm_functiongemma_mobile",

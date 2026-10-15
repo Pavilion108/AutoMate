@@ -27,19 +27,23 @@ class SpeechToText @Inject constructor(
     @Synchronized
     private fun ensureLoaded(modelDir: File) {
         if (recognizer != null) return
-        val ggml = File(modelDir, "ggml-tiny.en.bin")
-        val tokens = File(modelDir, "tokens.txt")
-        require(ggml.exists() && tokens.exists()) {
-            "STT model missing. Download it first (${ggml.name}, ${tokens.name})."
+        val encoder = File(modelDir, "tiny.en-encoder.int8.onnx").takeIf { it.exists() }
+            ?: File(modelDir, "tiny.en-encoder.onnx")
+        val decoder = File(modelDir, "tiny.en-decoder.int8.onnx").takeIf { it.exists() }
+            ?: File(modelDir, "tiny.en-decoder.onnx")
+        val tokens = File(modelDir, "tiny.en-tokens.txt").takeIf { it.exists() }
+            ?: File(modelDir, "tokens.txt")
+        require(encoder.exists() && decoder.exists() && tokens.exists()) {
+            "STT model missing. Download it first (${encoder.name}, ${tokens.name})."
         }
         Log.i(tag, "Loading whisper tiny.en from ${modelDir.absolutePath}")
         val started = System.currentTimeMillis()
 
         val whisperConfig = OfflineWhisperModelConfig().apply {
-            encoder = ggml.absolutePath
-            decoder = tokens.absolutePath
-            language = "en"
-            task = "transcribe"
+            setEncoder(encoder.absolutePath)
+            setDecoder(decoder.absolutePath)
+            setLanguage("en")
+            setTask("transcribe")
         }
         val modelConfig = OfflineModelConfig().apply {
             setWhisper(whisperConfig)
