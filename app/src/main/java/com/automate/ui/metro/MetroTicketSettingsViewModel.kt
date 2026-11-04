@@ -39,7 +39,12 @@ class MetroTicketSettingsViewModel @Inject constructor(
     private fun loadSettings() {
         viewModelScope.launch {
             val botNumber = variableStore.getStringVariable("metro_bot_number").ifEmpty { MetroTicketProfile.DEFAULT_BOT_NUMBER }
-            val source = variableStore.getStringVariable("metro_source_station").ifEmpty { MetroTicketProfile.DEFAULT_SOURCE }
+            val rawSource = variableStore.getStringVariable("metro_source_station")
+            val source = if (rawSource.isBlank() || rawSource.equals("kurla", ignoreCase = true)) {
+                MetroTicketProfile.DEFAULT_SOURCE
+            } else {
+                rawSource
+            }
             val dest = variableStore.getStringVariable("metro_dest_station").ifEmpty { MetroTicketProfile.DEFAULT_DESTINATION }
             val tripType = variableStore.getStringVariable("metro_trip_type").ifEmpty { MetroTicketProfile.DEFAULT_TRIP_TYPE }
             val message = variableStore.getStringVariable("metro_initial_message").ifEmpty { MetroTicketProfile.DEFAULT_INITIAL_MESSAGE }

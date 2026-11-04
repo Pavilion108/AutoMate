@@ -631,7 +631,7 @@ class AutoMateAccessibilityService : AccessibilityService() {
         var current: AccessibilityNodeInfo? = node
         var hops = 0
         while (current != null && hops < 5) {
-            if (current.isVisibleToUser && current.isClickable) {
+            if (current.isClickable) {
                 if (current.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
             }
             current = current.parent

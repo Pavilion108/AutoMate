@@ -8,6 +8,6 @@ object MetroTicketProfile {
     const val DEFAULT_BOT_NUMBER = "+919670008889"
     const val DEFAULT_SOURCE = "Andheri"
     const val DEFAULT_DESTINATION = "Azad Nagar"
-    const val DEFAULT_TRIP_TYPE = "Single"
+    const val DEFAULT_TRIP_TYPE = "Return"
     const val DEFAULT_INITIAL_MESSAGE = "Hey"
 }

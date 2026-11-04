@@ -2,6 +2,8 @@ package com.automate.ui.dashboard
 
 import android.content.Intent
 import android.provider.Settings
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -136,7 +138,8 @@ fun DashboardScreen(
                         modifier = Modifier.weight(1f),
                         icon = Icons.Default.ConfirmationNumber,
                         label = "Metro Ticket",
-                        onClick = onNavigateToMetroTicket
+                        onClick = { viewModel.startMetroTicketBooking() },
+                        onLongClick = onNavigateToMetroTicket
                     )
                 }
             }
@@ -416,16 +419,25 @@ fun FullWidthActionButton(
     }
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun QuickActionButton(
     modifier: Modifier = Modifier,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null
 ) {
+    val clickModifier = if (onLongClick != null) {
+        Modifier.combinedClickable(
+            onClick = onClick,
+            onLongClick = onLongClick
+        )
+    } else {
+        Modifier.clickable(onClick = onClick)
+    }
     Surface(
-        onClick = onClick,
-        modifier = modifier,
+        modifier = modifier.then(clickModifier),
         shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surfaceVariant,
         contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
