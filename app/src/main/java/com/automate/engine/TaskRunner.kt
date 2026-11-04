@@ -163,8 +163,6 @@ class TaskRunner @Inject constructor(
     }
 
     private suspend fun speakMorningBriefing() {
-        speaker.speak("Morning.")
-
         val data = try {
             CodespacePipeline.fetchBriefing(variableStore)
         } catch (e: Exception) {
@@ -173,26 +171,53 @@ class TaskRunner @Inject constructor(
         }
 
         if (data == null) {
-            speaker.speak("Beehive unreachable. Calendar briefing skipped.")
+            speaker.speak("Good morning. Beehive is temporarily unreachable. Calendar briefing skipped.")
+            return
+        }
+
+        val speech = data.optString("speech").ifBlank { null }
+        if (speech != null) {
+            Log.i(TAG, "Briefing speech from server: $speech")
+            speaker.speak(speech)
             return
         }
 
         val parts = mutableListOf<String>()
+        parts += "Good morning."
+
+        val today = data.optJSONObject("today")
+        if (today != null) {
+            val day = today.optString("day")
+            val status = today.optString("status")
+            parts += "Today is $day, $status."
+        }
+
+        val satStatus = data.optString("next_saturday_status")
+        if (satStatus == "working") {
+            parts += "This Saturday is a working day."
+        } else if (satStatus == "off") {
+            parts += "This Saturday is an off."
+        }
 
         val holiday = data.optJSONObject("next_public_holiday")
-        val weekOff = data.optJSONObject("next_weekly_off")
         if (holiday != null) {
+            val title = holiday.optString("title", "Public Holiday")
             val inDays = holiday.optInt("in_days", -1)
+            val dayName = holiday.optString("day")
             val whenText = when (inDays) {
                 0 -> "today"
                 1 -> "tomorrow"
-                else -> "in $inDays days"
+                else -> if (dayName.isNotBlank()) "on $dayName, in $inDays days" else "in $inDays days"
             }
-            parts += "Holiday: ${holiday.optString("title", "holiday")} $whenText."
-        } else if (weekOff != null) {
-            val inDays = weekOff.optInt("in_days", -1)
-            if (inDays in 0..2) {
-                parts += if (inDays <= 1) "Weekly off tomorrow." else "Weekly off in $inDays days."
+            parts += "Your next holiday is $title $whenText."
+        }
+
+        val monthObj = data.optJSONObject("current_month")
+        if (monthObj != null) {
+            val mName = monthObj.optString("month")
+            val remDays = monthObj.optInt("remaining_working_days", -1)
+            if (remDays >= 0) {
+                parts += "For $mName, you have $remDays working days remaining."
             }
         }
 
@@ -202,22 +227,14 @@ class TaskRunner @Inject constructor(
             val date = urgent.optString("date")
             val daysLeft = urgent.optInt("days_left", 0)
             parts += when {
-                daysLeft <= 0 ->
-                    "Regularization $date expires today. Submit it."
-                daysLeft == 1 ->
-                    "Regularization $date expires tomorrow."
-                else ->
-                    "Regularization $date: $daysLeft days left."
+                daysLeft <= 0 -> "Regularization for $date expires today."
+                daysLeft == 1 -> "Regularization for $date expires tomorrow."
+                else -> "Regularization for $date has $daysLeft days left."
             }
-            if (regs.length() > 1) {
-                parts += "${regs.length()} days need regularization."
-            }
-        } else {
-            parts += "No regularization pending."
         }
 
         val briefing = parts.joinToString(" ")
-        Log.i(TAG, "Briefing: $briefing")
+        Log.i(TAG, "Briefing (fallback): $briefing")
         speaker.speak(briefing)
     }
 
