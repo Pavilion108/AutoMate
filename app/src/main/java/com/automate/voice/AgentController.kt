@@ -47,7 +47,8 @@ class AgentController @Inject constructor(
     @ApplicationContext private val context: Context,
     private val stt: SpeechToText,
     private val llm: LocalLlm,
-    private val downloader: ModelDownloader
+    private val downloader: ModelDownloader,
+    private val speaker: BriefingSpeaker
 ) {
     private val tag = "AgentController"
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -58,6 +59,9 @@ class AgentController @Inject constructor(
     private var recordThread: Thread? = null
     private val recording = AtomicBoolean(false)
     private var maxRecordMs = 12_000L
+
+    // Spoken replies go through the app-wide speaker, which owns the male voice and
+    // is shared with the morning briefing.
 
     fun hasMicPermission(): Boolean =
         ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
@@ -185,6 +189,8 @@ class AgentController @Inject constructor(
                     response = answer,
                     log = (_state.value.log + "You: $transcript\nAutoMate: $answer").takeLast(20)
                 )
+                // P3: actually speak the reply instead of only showing it.
+                speaker.speak(answer)
                 refreshModelState()
             } catch (t: Throwable) {
                 Log.e(tag, "Voice pipeline failed", t)

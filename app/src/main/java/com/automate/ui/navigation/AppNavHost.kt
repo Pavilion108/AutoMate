@@ -2,8 +2,10 @@ package com.automate.ui.navigation
 
 import androidx.compose.runtime.Composable
 import androidx.navigation.NavHostController
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.navArgument
 import com.automate.ui.dashboard.DashboardScreen
 import com.automate.ui.taskeditor.TaskEditorScreen
 import com.automate.ui.geofencemanager.GeofenceManagerScreen
@@ -20,7 +22,9 @@ sealed class Screen(val route: String) {
     }
     data object GeofenceManager : Screen("geofence_manager")
     data object MapPicker : Screen("map_picker")
-    data object Voice : Screen("voice")
+    data object Voice : Screen("voice?auto={auto}") {
+        fun createRoute(auto: Boolean = false) = "voice?auto=$auto"
+    }
     data object Accounts : Screen("accounts")
     data object Settings : Screen("settings")
     data object Setup : Screen("setup")
@@ -51,7 +55,7 @@ fun AppNavHost(navController: NavHostController) {
                     navController.navigate(Screen.MetroTicket.route)
                 },
                 onNavigateToVoice = {
-                    navController.navigate(Screen.Voice.route)
+                    navController.navigate(Screen.Voice.createRoute())
                 }
             )
         }
@@ -77,9 +81,19 @@ fun AppNavHost(navController: NavHostController) {
             )
         }
 
-        composable(Screen.Voice.route) {
+        composable(
+            route = Screen.Voice.route,
+            arguments = listOf(
+                navArgument("auto") {
+                    type = NavType.BoolType
+                    defaultValue = false
+                }
+            )
+        ) { backStackEntry ->
+            val auto = backStackEntry.arguments?.getBoolean("auto") ?: false
             com.automate.ui.voice.VoiceScreen(
-                onNavigateBack = { navController.popBackStack() }
+                onNavigateBack = { navController.popBackStack() },
+                autoStart = auto
             )
         }
 

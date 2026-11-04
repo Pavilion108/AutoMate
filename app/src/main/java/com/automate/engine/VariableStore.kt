@@ -57,20 +57,55 @@ class VariableStore @Inject constructor(
     }
 
     // Predefined variables for the attendance system
-    suspend fun isArmed(): Boolean = getBooleanVariable("armed")
-    suspend fun setArmed(value: Boolean) = setBooleanVariable("armed", value)
+    suspend fun isArmed(): Boolean = flagValidToday("armed", "armed_date")
+    suspend fun setArmed(value: Boolean) {
+        setBooleanVariable("armed", value)
+        setVariable("armed_date", todayStamp(), "STRING")
+    }
 
-    suspend fun isTimedInToday(): Boolean = getBooleanVariable("timed_in_today")
-    suspend fun setTimedInToday(value: Boolean) = setBooleanVariable("timed_in_today", value)
+    suspend fun isTimedInToday(): Boolean = flagValidToday("timed_in_today", "timed_in_date")
+    suspend fun setTimedInToday(value: Boolean) {
+        setBooleanVariable("timed_in_today", value)
+        setVariable("timed_in_date", todayStamp(), "STRING")
+    }
 
-    suspend fun isExitWatch(): Boolean = getBooleanVariable("exit_watch")
-    suspend fun setExitWatch(value: Boolean) = setBooleanVariable("exit_watch", value)
+    /**
+     * A day-scoped flag. The old plain boolean survived a failed time-out, so the app
+     * believed the user was still clocked in on the NEXT day: the arrival check was
+     * skipped (no time-in trigger) and the proximity mini-map never opened. Every
+     * day-scoped flag now carries the day it was set on and is cleared when that day
+     * is over.
+     */
+    private suspend fun flagValidToday(flagName: String, dateName: String): Boolean {
+        if (!getBooleanVariable(flagName)) return false
+        val today = todayStamp()
+        val stamp = getVariable(dateName)
+        if (stamp.isNullOrBlank() || stamp != today) {
+            Log.i(TAG, "Stale '$flagName' from $stamp cleared (today=$today)")
+            setBooleanVariable(flagName, false)
+            setVariable(dateName, today, "STRING")
+            return false
+        }
+        return true
+    }
 
-    suspend fun isGoingToWork(): Boolean = getBooleanVariable("going_to_work")
-    suspend fun setGoingToWork(value: Boolean) = setBooleanVariable("going_to_work", value)
+    private fun todayStamp(): String =
+        java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+
+    suspend fun isExitWatch(): Boolean = flagValidToday("exit_watch", "exit_watch_date")
+    suspend fun setExitWatch(value: Boolean) {
+        setBooleanVariable("exit_watch", value)
+        setVariable("exit_watch_date", todayStamp(), "STRING")
+    }
+
+    suspend fun isGoingToWork(): Boolean = flagValidToday("going_to_work", "going_to_work_date")
+    suspend fun setGoingToWork(value: Boolean) {
+        setBooleanVariable("going_to_work", value)
+        setVariable("going_to_work_date", todayStamp(), "STRING")
+    }
 
     suspend fun getWorkDurationHours(): Float {
-        return getVariable("work_duration_hours")?.toFloatOrNull() ?: 8.5f
+        return getVariable("work_duration_hours")?.toFloatOrNull() ?: 6f
     }
 
     suspend fun setWorkDurationHours(hours: Float) {

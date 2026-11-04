@@ -3,6 +3,8 @@ package com.automate.ui.dashboard
 import android.content.Intent
 import android.provider.Settings
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -150,6 +152,69 @@ fun DashboardScreen(
                         label = "Voice",
                         onClick = onNavigateToVoice
                     )
+                    QuickActionButton(
+                        modifier = Modifier.weight(1f),
+                        icon = Icons.Default.CloudUpload,
+                        label = "Fill Timesheet",
+                        onClick = { viewModel.startFillTimesheet() }
+                    )
+                }
+            }
+
+            // Timesheet pipeline mode: dry run (nothing written) or live (fills and
+            // saves the weeks as drafts in the portal; submitting stays a separate,
+            // explicit action).
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant
+                    )
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Timesheet dry run", style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                if (uiState.isPipelineDry) {
+                                    "Preview only — nothing is written to the portal"
+                                } else {
+                                    "Live — hours are filled and saved as drafts for your review"
+                                },
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                        Switch(
+                            checked = uiState.isPipelineDry,
+                            onCheckedChange = { viewModel.setPipelineDry(it) }
+                        )
+                    }
+                }
+            }
+
+            // Live arrival map (Picture-in-Picture). Opening it from the dashboard
+            // also proves the mini-map works.
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    QuickActionButton(
+                        modifier = Modifier.weight(1f),
+                        icon = Icons.Default.Map,
+                        label = "Live Map",
+                        onClick = { viewModel.openLiveMap() }
+                    )
+                    QuickActionButton(
+                        modifier = Modifier.weight(1f),
+                        icon = Icons.Default.Layers,
+                        label = "Pop-up Permission",
+                        onClick = { viewModel.requestOverlayPermission() }
+                    )
                 }
             }
 
@@ -213,6 +278,46 @@ fun DashboardScreen(
             // Spacer for FAB
             item { Spacer(modifier = Modifier.height(80.dp)) }
         }
+    }
+
+    uiState.fillReview?.let { review ->
+        AlertDialog(
+            onDismissRequest = { viewModel.dismissFillReview() },
+            title = { Text(if (review.dry) "Timesheet preview (dry run)" else "Timesheet saved - review") },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = 420.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    if (review.lines.isEmpty()) {
+                        Text(review.detail, style = MaterialTheme.typography.bodySmall)
+                    }
+                    review.lines.forEach { line ->
+                        Text(line, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = { viewModel.submitAllTimesheets() },
+                    enabled = !uiState.isSubmitting && !review.dry
+                ) {
+                    Text(
+                        when {
+                            uiState.isSubmitting -> "Submitting..."
+                            review.dry -> "Dry run - nothing to submit"
+                            else -> "Submit All"
+                        }
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { viewModel.dismissFillReview() }) {
+                    Text("Close")
+                }
+            }
+        )
     }
 }
 

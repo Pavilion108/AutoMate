@@ -45,4 +45,17 @@ class GeofenceManagerViewModel @Inject constructor(
             triggerManager.enableGeofences()
         }
     }
+
+    fun updateLocation(id: Long, name: String, latitude: Double, longitude: Double) {
+        viewModelScope.launch {
+            val location = repository.getLocationById(id) ?: return@launch
+            // Radius is not edited here: Settings' "Geofence Radius" governs every
+            // location and enableGeofences() re-syncs all rows to it anyway.
+            repository.updateLocation(
+                location.copy(name = name, latitude = latitude, longitude = longitude)
+            )
+            triggerManager.disableGeofences()
+            triggerManager.enableGeofences()
+        }
+    }
 }

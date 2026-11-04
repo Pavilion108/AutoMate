@@ -20,4 +20,12 @@ interface GeofenceLocationDao {
 
     @Delete
     suspend fun deleteLocation(location: GeofenceLocationEntity)
+
+    /**
+     * Settings owns the geofence radius: one value for every saved location.
+     * Changing it in Settings rewrites every row so the fences that get
+     * re-registered all carry the same distance.
+     */
+    @Query("UPDATE geofence_locations SET radiusMeters = :radiusMeters")
+    suspend fun updateAllRadii(radiusMeters: Float)
 }

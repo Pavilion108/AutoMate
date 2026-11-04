@@ -75,7 +75,10 @@ enum class ActionType {
     GLOBAL_ACTION,
     REFRESH_LOCATION,
     POPUP_HANDLER,
-    SCHEDULE_TIME_OUT
+    SCHEDULE_TIME_OUT,
+    HTTP_REQUEST,
+    UPLOAD_FILE,
+    CODESPACE_PIPELINE
 }
 
 data class Action(
@@ -100,5 +103,14 @@ data class Action(
     val maxRetries: Int = 10,
     val retryDelayMs: Long = 1000,
     val successIndicator: String = "",
-    val popupDismissTexts: List<String> = emptyList()
+    val popupDismissTexts: List<String> = emptyList(),
+    // HTTP_REQUEST / UPLOAD_FILE: all string values support ${variable} tokens.
+    val url: String = "",
+    val httpMethod: String = "GET",
+    val httpHeaders: List<String> = emptyList(),
+    val httpBody: String = "",
+    val formFields: List<String> = emptyList(),
+    val filePath: String = "",
+    val responseVariable: String = "",
+    val timeoutSeconds: Int = 60
 )

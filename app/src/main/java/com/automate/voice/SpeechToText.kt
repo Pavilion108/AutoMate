@@ -57,7 +57,7 @@ class SpeechToText @Inject constructor(
             setModelConfig(modelConfig)
             setDecodingMethod("greedy_search")
         }
-        recognizer = OfflineRecognizer(context.assets, config)
+        recognizer = OfflineRecognizer(null, config)
         Log.i(tag, "STT ready in ${System.currentTimeMillis() - started}ms")
     }
 

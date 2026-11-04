@@ -32,6 +32,8 @@ fun SettingsScreen(
     var showGeofenceRadiusDialog by remember { mutableStateOf(false) }
     var showExitDistanceDialog by remember { mutableStateOf(false) }
     var showMetroPromptDelayDialog by remember { mutableStateOf(false) }
+    var showGithubTokenDialog by remember { mutableStateOf(false) }
+    var showTracePathDialog by remember { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
@@ -145,7 +147,7 @@ fun SettingsScreen(
 
             ListItem(
                 headlineContent = { Text("Geofence Radius") },
-                supportingContent = { Text("${uiState.geofenceRadius.toInt()}m around office") },
+                supportingContent = { Text("${uiState.geofenceRadius.toInt()}m — applies to all saved locations") },
                 leadingContent = { Icon(Icons.Default.LocationOn, null) }
             )
             TextButton(
@@ -166,6 +168,43 @@ fun SettingsScreen(
             HorizontalDivider()
 
             Text(
+                "Codespace Pipeline",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(16.dp)
+            )
+
+            ListItem(
+                headlineContent = { Text("GitHub Token") },
+                supportingContent = {
+                    val t = uiState.githubToken
+                    Text(
+                        if (t.isBlank()) "Not set - codespace must already be running"
+                        else "Saved (${t.take(4)}...${t.takeLast(4)})"
+                    )
+                },
+                leadingContent = { Icon(Icons.Default.Key, null) }
+            )
+            TextButton(
+                onClick = { showGithubTokenDialog = true },
+                modifier = Modifier.padding(start = 72.dp)
+            ) { Text("Set Token") }
+
+            HorizontalDivider()
+
+            ListItem(
+                headlineContent = { Text("Trace File Path") },
+                supportingContent = { Text(uiState.traceFilePath) },
+                leadingContent = { Icon(Icons.Default.Description, null) }
+            )
+            TextButton(
+                onClick = { showTracePathDialog = true },
+                modifier = Modifier.padding(start = 72.dp)
+            ) { Text("Change") }
+
+            HorizontalDivider()
+
+            Text(
                 "About",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
@@ -174,10 +213,34 @@ fun SettingsScreen(
 
             ListItem(
                 headlineContent = { Text("AutoMate") },
-                supportingContent = { Text("Version 2.0.0") },
+                supportingContent = { Text("Version 2.3.0") },
                 leadingContent = { Icon(Icons.Default.Info, null) }
             )
         }
+    }
+
+    if (showGithubTokenDialog) {
+        TextInputDialog(
+            title = "GitHub Token",
+            initialValue = uiState.githubToken,
+            onConfirm = { token ->
+                viewModel.setGithubToken(token)
+                showGithubTokenDialog = false
+            },
+            onDismiss = { showGithubTokenDialog = false }
+        )
+    }
+
+    if (showTracePathDialog) {
+        TextInputDialog(
+            title = "Trace File Path",
+            initialValue = uiState.traceFilePath,
+            onConfirm = { path ->
+                viewModel.setTraceFilePath(path)
+                showTracePathDialog = false
+            },
+            onDismiss = { showTracePathDialog = false }
+        )
     }
 
     if (showMorningTimeDialog) {
@@ -239,6 +302,34 @@ fun SettingsScreen(
             onDismiss = { showMetroPromptDelayDialog = false }
         )
     }
+}
+
+@Composable
+fun TextInputDialog(
+    title: String,
+    initialValue: String,
+    onConfirm: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var value by remember { mutableStateOf(initialValue) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            OutlinedTextField(
+                value = value,
+                onValueChange = { value = it },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(value) }) { Text("Save") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
 }
 
 @Composable

@@ -101,7 +101,13 @@ fun MapPickerScreen(
 ) {
     val context = LocalContext.current
     val centerState = remember { mutableStateOf<GeoPoint?>(null) }
-    var radius by remember { mutableStateOf(200f) }
+    // Prefill with the Settings radius: that value is the master for every location.
+    var radius by remember {
+        mutableStateOf(
+            context.getSharedPreferences("automate_prefs", Context.MODE_PRIVATE)
+                .getFloat("geofence_radius", 200f)
+        )
+    }
     var name by remember { mutableStateOf("") }
     val mapRef = remember { MapRef() }
 

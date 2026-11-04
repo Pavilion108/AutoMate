@@ -6,8 +6,10 @@ import android.content.Context
 import android.content.Intent
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.automate.AutoMateApp
 import com.automate.engine.VariableStore
 import com.automate.geofence.GeofenceBroadcastReceiver
+import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -18,13 +20,15 @@ import java.util.Calendar
 import javax.inject.Inject
 
 data class SettingsUiState(
-    val workHours: Float = 8.5f,
+    val workHours: Float = 6f,
     val morningPromptEnabled: Boolean = true,
     val morningHour: Int = 7,
     val morningMinute: Int = 30,
     val geofenceRadius: Float = 200f,
     val exitWatchDistance: Float = 150f,
-    val metroPromptDelayMinutes: Int = 60
+    val metroPromptDelayMinutes: Int = 60,
+    val githubToken: String = "",
+    val traceFilePath: String = "/sdcard/Download/trace.csv"
 )
 
 @HiltViewModel
@@ -43,13 +47,16 @@ class SettingsViewModel @Inject constructor(
     private fun loadSettings() {
         viewModelScope.launch {
             val prefs = context.getSharedPreferences("automate_prefs", Context.MODE_PRIVATE)
-            val workHours = safeGetFloat(prefs, "work_hours", 8.5f)
+            val workHours = safeGetFloat(prefs, "work_hours", 6f)
             val morningPrompt = prefs.getBoolean("morning_prompt_enabled", true)
             val morningHour = prefs.getInt("morning_hour", 7)
             val morningMinute = prefs.getInt("morning_minute", 30)
             val geofenceRadius = safeGetFloat(prefs, "geofence_radius", 200f)
             val exitWatchDistance = safeGetFloat(prefs, "exit_watch_distance", 150f)
             val metroPromptDelay = prefs.getInt("metro_prompt_delay_minutes", 60)
+            val githubToken = prefs.getString("github_token", "") ?: ""
+            val traceFilePath = prefs.getString("trace_file_path", "/sdcard/Download/trace.csv")
+                ?: "/sdcard/Download/trace.csv"
 
             _uiState.value = SettingsUiState(
                 workHours = workHours,
@@ -58,11 +65,16 @@ class SettingsViewModel @Inject constructor(
                 morningMinute = morningMinute,
                 geofenceRadius = geofenceRadius,
                 exitWatchDistance = exitWatchDistance,
-                metroPromptDelayMinutes = metroPromptDelay
+                metroPromptDelayMinutes = metroPromptDelay,
+                githubToken = githubToken,
+                traceFilePath = traceFilePath
             )
 
             // Sync work hours to VariableStore
             variableStore.setVariable("work_duration_hours", workHours.toString(), "STRING")
+            // Sync the codespace pipeline settings (used by the Fill Timesheet action)
+            variableStore.setVariable("github_token", githubToken.trim(), "STRING")
+            variableStore.setVariable("trace_file_path", traceFilePath.trim(), "STRING")
 
             if (morningPrompt) {
                 scheduleMorningPrompt(morningHour, morningMinute)
@@ -102,6 +114,17 @@ class SettingsViewModel @Inject constructor(
             val prefs = context.getSharedPreferences("automate_prefs", Context.MODE_PRIVATE)
             prefs.edit().putFloat("geofence_radius", radius).apply()
             variableStore.setVariable("geofence_radius", radius.toInt().toString(), "INTEGER")
+
+            // One radius for every saved location: rewrite the rows and re-register
+            // the fences right away so all geofences reflect this Settings value.
+            try {
+                val entryPoint = EntryPointAccessors.fromApplication(
+                    context, AutoMateApp.AutomationEntryPoint::class.java
+                )
+                entryPoint.triggerManager().applyRadiusToAllLocations(radius)
+            } catch (e: Exception) {
+                android.util.Log.w("SettingsViewModel", "Could not apply radius to all locations", e)
+            }
         }
     }
 
@@ -120,6 +143,24 @@ class SettingsViewModel @Inject constructor(
             val prefs = context.getSharedPreferences("automate_prefs", Context.MODE_PRIVATE)
             prefs.edit().putInt("metro_prompt_delay_minutes", minutes).apply()
             variableStore.setVariable("metro_prompt_delay_minutes", minutes.toString(), "INTEGER")
+        }
+    }
+
+    fun setGithubToken(token: String) {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(githubToken = token)
+            val prefs = context.getSharedPreferences("automate_prefs", Context.MODE_PRIVATE)
+            prefs.edit().putString("github_token", token).apply()
+            variableStore.setVariable("github_token", token.trim(), "STRING")
+        }
+    }
+
+    fun setTraceFilePath(path: String) {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(traceFilePath = path)
+            val prefs = context.getSharedPreferences("automate_prefs", Context.MODE_PRIVATE)
+            prefs.edit().putString("trace_file_path", path).apply()
+            variableStore.setVariable("trace_file_path", path.trim(), "STRING")
         }
     }
 

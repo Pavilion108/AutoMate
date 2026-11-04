@@ -16,8 +16,8 @@ android {
         applicationId = "com.automate"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "2.2.0"
+        versionCode = 4
+        versionName = "2.3.0"
 
         // arm64-v8a only: device is SD680 arm64. Cuts native-lib APK size ~4x.
         ndk {
@@ -86,18 +86,24 @@ android {
     }
 
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_17
-        targetCompatibility = JavaVersion.VERSION_17
+        sourceCompatibility = JavaVersion.VERSION_21
+        targetCompatibility = JavaVersion.VERSION_21
     }
 
     kotlinOptions {
-        jvmTarget = "17"
+        jvmTarget = "21"
     }
 
     buildFeatures {
         compose = true
     }
 }
+
+kotlin {
+    jvmToolchain(21)
+}
+
+
 
 dependencies {
     // Compose BOM
@@ -152,6 +158,9 @@ dependencies {
     // Voice agent: local STT (sherpa-onnx, whisper ggml) + local LLM (LiteRT-LM)
     implementation("com.github.k2-fsa.sherpa-onnx:sherpa-onnx:v1.13.5")
     implementation("com.google.ai.edge.litertlm:litertlm-android:0.18.0")
+    // litertlm calls kotlin.reflect.full at runtime; the patched POM dropped its
+    // deps. runtimeOnly keeps the 2.4 metadata off the compile classpath.
+    runtimeOnly("org.jetbrains.kotlin:kotlin-reflect:2.1.0")
     implementation("org.apache.commons:commons-compress:1.27.1")
 
     // Testing

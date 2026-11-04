@@ -35,7 +35,7 @@ class GeofenceBroadcastReceiver : BroadcastReceiver() {
                 // Check if this is actually a geofence transition from Play Services
                 val geofencingEvent = GeofencingEvent.fromIntent(intent)
                 if (geofencingEvent != null) {
-                    handleGeofenceTransition(geofencingEvent)
+                    handleGeofenceTransition(context, geofencingEvent)
                 }
             }
 
@@ -62,6 +62,39 @@ class GeofenceBroadcastReceiver : BroadcastReceiver() {
                 scope.launch { taskRunner.performTimeOut() }
             }
 
+            // End-of-day cutoff (exact alarm): the day is over, stop everything.
+            "EOD_CUTOFF" -> {
+                Log.i(TAG, "End-of-day cutoff alarm fired")
+                scope.launch { taskRunner.handleEndOfDayCutoff() }
+            }
+
+            // Diagnostic: speak a test sentence with the configured voice.
+            "TEST_SPEAK" -> {
+                val text = intent.getStringExtra("text")
+                    ?: "AutoMate voice test. One, two, three. This is the male briefing voice."
+                Log.i(TAG, "Test speak requested")
+                taskRunner.speakTest(text)
+            }
+
+            // Checkout watch window: restart the foreground GPS service an hour
+            // before the leave prompt instead of running it all day.
+            "CHECKOUT_WATCH" -> {
+                scope.launch { taskRunner.beginCheckoutWatch() }
+            }
+
+            // Leave prompt (from an exact alarm, so it survives the process being
+            // stopped after a punch). Skipped when the user already checked out.
+            "TIME_OUT_PROMPT" -> {
+                val second = intent.getBooleanExtra("second", false)
+                scope.launch {
+                    if (!variableStore.isTimedInToday()) {
+                        Log.i(TAG, "Leave prompt skipped (already timed out)")
+                        return@launch
+                    }
+                    taskRunner.sendTimeOutPrompt(firstPrompt = !second)
+                }
+            }
+
             // Refresh location — force immediate GPS fix
             "com.automate.REFRESH_LOCATION" -> {
                 scope.launch {
@@ -73,6 +106,35 @@ class GeofenceBroadcastReceiver : BroadcastReceiver() {
             "MORNING_PROMPT" -> {
                 Log.i(TAG, "Morning prompt alarm fired, sending notification")
                 taskRunner.sendMorningPrompt()
+            }
+
+            // Manual test: open the proximity mini-map (Picture-in-Picture)
+            "TEST_NEARBY_MAP" -> {
+                Log.i(TAG, "Test: opening nearby mini-map")
+                triggerManager.openNearbyMap()
+            }
+
+            // Manual test: close the proximity mini-map via the real internal path
+            "TEST_CLOSE_NEARBY_MAP" -> {
+                Log.i(TAG, "Test: closing nearby mini-map")
+                triggerManager.closeNearbyMap()
+            }
+
+            // Tap-point calibration: user taps the real button on Beehive's dashboard
+            // and the exact coordinates are stored for every future time-in/out tap.
+            "CALIBRATE_TIME_IN" -> {
+                Log.i(TAG, "Calibration: capturing TIME IN tap point")
+                scope.launch { taskRunner.startTapCalibration("IN") }
+            }
+
+            "CALIBRATE_TIME_OUT" -> {
+                Log.i(TAG, "Calibration: capturing TIME OUT tap point")
+                scope.launch { taskRunner.startTapCalibration("OUT") }
+            }
+
+            "CANCEL_TAP_CAPTURE" -> {
+                Log.i(TAG, "Calibration capture cancelled")
+                com.automate.engine.AutoMateAccessibilityService.instance?.endTapCapture()
             }
 
             // Manual test: trigger time-in flow directly
@@ -168,8 +230,8 @@ class GeofenceBroadcastReceiver : BroadcastReceiver() {
                         variableStore.setVariable("time_in_lat", "19.126812", "STRING")
                         variableStore.setVariable("time_in_lng", "72.838510", "STRING")
                         Log.i(TAG, "Set time_in location")
-                        variableStore.setWorkDurationHours(8.5f)
-                        Log.i(TAG, "Set work_duration_hours=8")
+                        variableStore.setWorkDurationHours(6f)
+                        Log.i(TAG, "Set work_duration_hours=6")
                         triggerManager.enableGeofences()
                         Log.i(TAG, "Geofences enabled")
                         triggerManager.startLocationTracking()
@@ -183,7 +245,7 @@ class GeofenceBroadcastReceiver : BroadcastReceiver() {
         }
     }
 
-    private fun handleGeofenceTransition(event: GeofencingEvent) {
+    private fun handleGeofenceTransition(context: Context, event: GeofencingEvent) {
         if (event.hasError()) {
             Log.e(TAG, "Geofencing error: ${event.errorCode}")
             return
@@ -195,8 +257,21 @@ class GeofenceBroadcastReceiver : BroadcastReceiver() {
         scope.launch {
             when (transition) {
                 Geofence.GEOFENCE_TRANSITION_ENTER -> {
-                    Log.i(TAG, "Entered geofence area")
-                    handleGeofenceEnter(triggeringGeofences)
+                    val approachOnly = triggeringGeofences.all { it.requestId.startsWith("approach_") }
+                    if (approachOnly) {
+                        // Cheap 2 km ring crossed: start GPS so the live mini-map can
+                        // open and the crossing is caught within seconds.
+                        Log.i(TAG, "Approach ring entered — waking GPS and pre-binding accessibility")
+                        triggerManager.startLocationTracking()
+                        triggerManager.forceLocationUpdate()
+                        // Pre-flight the automation layer 2 km out: if the ROM quietly
+                        // dropped the accessibility binding, re-bind it now instead of
+                        // discovering it at the fence and delaying the punch.
+                        com.automate.engine.AutoMateAccessibilityService.ensureBound(context)
+                    } else {
+                        Log.i(TAG, "Entered geofence area")
+                        handleGeofenceEnter(triggeringGeofences)
+                    }
                 }
 
                 Geofence.GEOFENCE_TRANSITION_EXIT -> {
@@ -208,14 +283,36 @@ class GeofenceBroadcastReceiver : BroadcastReceiver() {
     }
 
     private suspend fun handleGeofenceEnter(geofences: List<Geofence>) {
-        val armed = variableStore.isArmed()
         val timedInToday = variableStore.isTimedInToday()
+        if (timedInToday) {
+            Log.i(TAG, "Arrival ignored (already timed in today)")
+            return
+        }
 
-        if (armed && !timedInToday) {
-            Log.i(TAG, "Morning prompt armed the day and the user entered the fence - starting time-in flow")
+        val armed = variableStore.isArmed()
+        if (armed) {
+            Log.i(TAG, "Armed and entered the fence - starting time-in flow")
+            triggerManager.closeNearbyMap()
             taskRunner.startTimeInFlow()
-        } else {
-            Log.i(TAG, "Arrival ignored (armed=$armed timedIn=$timedInToday)")
+            return
+        }
+
+        // Not an armed day: the ENTER could still be a drive-by past the office, so
+        // verify with a fresh fix before switching the day on. The user asked for
+        // time-in to work by location even when the morning prompt was missed.
+        when (triggerManager.isInsideAnyGeofence()) {
+            true -> {
+                Log.i(TAG, "Unarmed arrival verified inside the fence - auto-arming and starting time-in")
+                triggerManager.closeNearbyMap()
+                taskRunner.autoArmAndTimeIn()
+            }
+            null -> {
+                // No trustworthy fix yet. Start GPS tracking so the back-to-back
+                // dwell check (30s inside) can confirm the arrival instead.
+                Log.i(TAG, "Unarmed arrival could not be verified yet - starting GPS confirmation")
+                triggerManager.startLocationTracking()
+            }
+            else -> Log.i(TAG, "Unarmed arrival not verified (outside fence) - ignoring")
         }
     }
 
@@ -224,8 +321,12 @@ class GeofenceBroadcastReceiver : BroadcastReceiver() {
         val timedInToday = variableStore.isTimedInToday()
 
         if (exitWatch && timedInToday) {
-            Log.i(TAG, "Exit watch active and user left the fence - starting time-out flow")
-            taskRunner.performTimeOut()
+            // A confirmed exit is not a time-out by itself: the user could be out
+            // for lunch. Make sure GPS tracking is live and let the sustained
+            // outside check (10 min) in TriggerManager decide.
+            Log.i(TAG, "Exit watch active and user left the fence - starting exit verification")
+            triggerManager.startLocationTracking()
+            triggerManager.forceLocationUpdate()
         } else {
             Log.i(TAG, "Exit ignored (timedIn=$timedInToday exitWatch=$exitWatch)")
         }

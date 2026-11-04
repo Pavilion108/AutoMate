@@ -53,7 +53,7 @@ object DatabaseModule {
                     Triple("timed_in_today", "false", "BOOLEAN"),
                     Triple("exit_watch", "false", "BOOLEAN"),
                     Triple("going_to_work", "false", "BOOLEAN"),
-                    Triple("work_duration_hours", "8.5", "STRING"),
+                    Triple("work_duration_hours", "6", "STRING"),
                     Triple("exit_watch_distance", "150", "STRING")
                 )
                 for ((name, value, type) in variables) {

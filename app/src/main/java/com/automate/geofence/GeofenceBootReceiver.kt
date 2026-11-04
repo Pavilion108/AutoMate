@@ -5,7 +5,9 @@ import android.content.Context
 import android.content.Intent
 import android.util.Log
 import com.automate.data.db.dao.GeofenceLocationDao
+import com.automate.engine.AccessibilityJobService
 import com.automate.engine.AccessibilityWatchdogWorker
+import com.automate.engine.AutoMateAccessibilityService
 import com.automate.engine.KeepAliveService
 import com.automate.engine.VariableStore
 import dagger.hilt.android.AndroidEntryPoint
@@ -32,21 +34,36 @@ class GeofenceBootReceiver : BroadcastReceiver() {
             Intent.ACTION_MY_PACKAGE_REPLACED -> {
                 Log.i(TAG, "Re-registering geofences (reason=${intent.action})")
 
+                // Keep the process alive: the rebind below does a real off/on cycle
+                // with waiting. Without goAsync() the process may be torn down first.
+                val pending = goAsync()
                 scope.launch {
-                    // The office fence must exist from the moment the device is usable
-                    // again, so the app can wake itself the first time the user crosses
-                    // it: even on a day that was never armed. Signing an APK reinstalls
-                    // the app (MY_PACKAGE_REPLACED), which Android uses to drop geofence
-                    // registrations — this receiver puts them back.
-                    geofenceRegistrar.reRegisterAllGeofences()
+                    try {
+                        // The office fence must exist from the moment the device is usable
+                        // again, so the app can wake itself the first time the user crosses
+                        // it: even on a day that was never armed. Signing an APK reinstalls
+                        // the app (MY_PACKAGE_REPLACED), which Android uses to drop geofence
+                        // registrations — this receiver puts them back.
+                        geofenceRegistrar.reRegisterAllGeofences()
 
-                    val armed = variableStore.isArmed()
-                    if (armed) {
-                        Log.i(TAG, "Boot: armed, restoring location automation")
-                        KeepAliveService.start(context)
+                        // Accessibility does not survive a reboot on MIUI: the master switch
+                        // is cleared and the framework keeps us in its "crashed" set. Fix
+                        // both immediately — a fence can fire before the app is ever opened,
+                        // and an unbound service would make that punch fail silently.
+                        val rebound = AutoMateAccessibilityService.forceRebind(context)
+                        Log.i(TAG, "Boot: accessibility rebound=$rebound")
+
+                        val armed = variableStore.isArmed()
+                        if (armed) {
+                            Log.i(TAG, "Boot: armed, restoring location automation")
+                            KeepAliveService.start(context)
+                        } else {
+                            Log.i(TAG, "Boot: not armed — fence active, watchdog queued")
+                        }
                         AccessibilityWatchdogWorker.enqueue(context)
-                    } else {
-                        Log.i(TAG, "Boot: not armed — fence active, staying otherwise idle")
+                        AccessibilityJobService.schedule(context)
+                    } finally {
+                        pending.finish()
                     }
                 }
             }

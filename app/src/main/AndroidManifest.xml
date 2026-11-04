@@ -14,6 +14,11 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- Reads the trace file the user drops into Download/ for the codespace pipeline.
+         Grant via adb with appops MANAGE_EXTERNAL_STORAGE allow for this package. -->
+    <uses-permission
+        android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
+        tools:ignore="ScopedStorage" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
@@ -59,7 +64,39 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="com.automate.OPEN_VOICE" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity>
+
+        <!-- Live proximity mini-map: opens in Picture-in-Picture when the user is
+             ~2 km from a saved location so they can watch the dot approach the fence. -->
+        <activity
+            android:name=".geofence.NearbyMapActivity"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|keyboard|keyboardHidden|uiMode"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:resizeableActivity="true"
+            android:supportsPictureInPicture="true"
+            android:taskAffinity="com.automate.nearbymap"
+            android:theme="@style/Theme.AutoMate" />
+
+        <!-- Quick Settings tile: one swipe + tap opens the voice assistant -->
+        <service
+            android:name=".voice.VoiceTileService"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher"
+            android:label="@string/voice_shortcut_long"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
 
         <!-- Wakes the screen and clears a non-secure keyguard so a geofence arriving from a
              pocket can still be read. Draws nothing and finishes immediately. -->
@@ -114,6 +151,13 @@
             android:name=".engine.KeepAliveService"
             android:exported="false"
             android:foregroundServiceType="specialUse|location" />
+
+        <!-- Persisted job: re-scheduled by the system after boot even when MIUI
+             blocks BOOT_COMPLETED (Autostart off). Recovers accessibility. -->
+        <service
+            android:name=".engine.AccessibilityJobService"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
 
         <!-- Boot Receiver - re-register geofences after reboot -->
         <receiver

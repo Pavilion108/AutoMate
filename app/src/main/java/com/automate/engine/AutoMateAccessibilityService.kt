@@ -73,6 +73,7 @@ class AutoMateAccessibilityService : AccessibilityService() {
     override fun onUnbind(intent: Intent?): Boolean {
         isRunning = false
         instance = null
+        lastUnboundAtMs = System.currentTimeMillis()
         scope.cancel()
         Log.w(TAG, "AutoMate Accessibility Service unbound! Requesting rebind...")
         KeepAliveService.rebindAccessibility(this)
@@ -320,6 +321,123 @@ class AutoMateAccessibilityService : AccessibilityService() {
         }
         mainHandler.postDelayed({ detachStealthOverlay() }, 500)
     }
+
+    // === Debug: tap marker + tap calibration capture ===
+
+    private var tapMarker: View? = null
+    private var captureView: View? = null
+    private var captureTimeout: Runnable? = null
+
+    /**
+     * Briefly shows a red crosshair at the exact screen point the automation is about
+     * to tap. Used to answer "where is it actually clicking?" on live runs.
+     */
+    fun showTapMarker(x: Float, y: Float, durationMs: Long = 2500L) {
+        mainHandler.post {
+            try {
+                val wm = getSystemService(WindowManager::class.java) ?: return@post
+                tapMarker?.let { runCatching { wm.removeView(it) } }
+                val density = resources.displayMetrics.density
+                val sizePx = (56 * density).toInt()
+
+                val view = object : View(this) {
+                    private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                        color = 0xFFFF1744.toInt()
+                        style = android.graphics.Paint.Style.STROKE
+                        strokeWidth = 4f * density
+                    }
+
+                    override fun onDraw(canvas: android.graphics.Canvas) {
+                        val cx = width / 2f
+                        val cy = height / 2f
+                        val r = width / 2f - paint.strokeWidth
+                        canvas.drawCircle(cx, cy, r, paint)
+                        canvas.drawLine(cx - r, cy, cx + r, cy, paint)
+                        canvas.drawLine(cx, cy - r, cx, cy + r, paint)
+                    }
+                }
+
+                val params = WindowManager.LayoutParams(
+                    sizePx,
+                    sizePx,
+                    WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                        WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                    android.graphics.PixelFormat.TRANSLUCENT
+                ).apply {
+                    gravity = android.view.Gravity.TOP or android.view.Gravity.START
+                    this.x = (x - sizePx / 2f).toInt()
+                    this.y = (y - sizePx / 2f).toInt()
+                }
+
+                wm.addView(view, params)
+                tapMarker = view
+                mainHandler.postDelayed({
+                    runCatching { wm.removeView(view) }
+                    if (tapMarker === view) tapMarker = null
+                }, durationMs)
+            } catch (e: Exception) {
+                Log.w(TAG, "tap marker failed: ${e.message}")
+            }
+        }
+    }
+
+    /**
+     * Full-screen touch-capture overlay: the user taps the real button once and the
+     * absolute screen coordinates are handed back. This is how a wrong tap point gets
+     * replaced with the button's true position, no guessing.
+     */
+    fun startTapCapture(onCaptured: (Float, Float) -> Unit): Boolean {
+        if (captureView != null) return false
+        mainHandler.post {
+            try {
+                val wm = getSystemService(WindowManager::class.java) ?: return@post
+                val view = View(this)
+                view.setBackgroundColor(0x1AFF1744)
+                view.setOnTouchListener { _, ev ->
+                    if (ev.actionMasked == android.view.MotionEvent.ACTION_UP) {
+                        val x = ev.rawX
+                        val y = ev.rawY
+                        endTapCapture()
+                        onCaptured(x, y)
+                    }
+                    true
+                }
+                val params = WindowManager.LayoutParams(
+                    WindowManager.LayoutParams.MATCH_PARENT,
+                    WindowManager.LayoutParams.MATCH_PARENT,
+                    WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                        WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                    android.graphics.PixelFormat.TRANSLUCENT
+                )
+                wm.addView(view, params)
+                captureView = view
+                val timeout = Runnable {
+                    Log.i(TAG, "Tap capture timed out")
+                    endTapCapture()
+                }
+                captureTimeout = timeout
+                mainHandler.postDelayed(timeout, 120_000L)
+            } catch (e: Exception) {
+                Log.w(TAG, "tap capture failed: ${e.message}")
+            }
+        }
+        return true
+    }
+
+    fun endTapCapture() {
+        mainHandler.post {
+            captureTimeout?.let { mainHandler.removeCallbacks(it) }
+            captureTimeout = null
+            captureView?.let { runCatching { getSystemService(WindowManager::class.java)?.removeView(it) } }
+            captureView = null
+        }
+    }
+
+    fun isTapCaptureActive(): Boolean = captureView != null
 
     /**
      * Wakes the screen and clears a non-secure keyguard.
@@ -767,7 +885,10 @@ class AutoMateAccessibilityService : AccessibilityService() {
                     ActionType.CHECK_VARIABLE,
                     ActionType.REFRESH_LOCATION,
                     ActionType.POPUP_HANDLER,
-                    ActionType.SCHEDULE_TIME_OUT -> {
+                    ActionType.SCHEDULE_TIME_OUT,
+                    ActionType.HTTP_REQUEST,
+                    ActionType.UPLOAD_FILE,
+                    ActionType.CODESPACE_PIPELINE -> {
                         // These are handled by ActionExecutor, not the accessibility service
                         true
                     }
@@ -811,11 +932,241 @@ class AutoMateAccessibilityService : AccessibilityService() {
     }
 
     /** Screen text belonging to [packageName], ignoring any system window in front. */
+    /**
+     * Every node of a package with text and bounds, so the real punch-card geometry
+     * can be seen instead of guessed.
+     */
+    fun dumpTextNodes(packageName: String): String {
+        val out = StringBuilder()
+        val seenRoots = mutableSetOf<Int>()
+        try {
+            for (w in windows) {
+                val root = w.root ?: continue
+                if (root.packageName?.toString() != packageName) continue
+                if (seenRoots.add(System.identityHashCode(root))) {
+                    out.append("-- window root --\n")
+                    collectText(root, out, 0)
+                }
+            }
+            val active = rootInActiveWindow
+            if (active != null && seenRoots.add(System.identityHashCode(active))) {
+                out.append("-- active window root --\n")
+                collectText(active, out, 0)
+            }
+        } catch (e: Exception) {
+            out.append("ERR ").append(e.message)
+        }
+        return out.toString()
+    }
+
+    private fun collectText(node: AccessibilityNodeInfo, out: StringBuilder, depth: Int) {
+        if (depth > 14) return
+        try {
+            val txt = (node.text?.toString() ?: "").trim()
+            val desc = (node.contentDescription?.toString() ?: "").trim()
+            if (txt.isNotEmpty() || desc.isNotEmpty()) {
+                val r = android.graphics.Rect()
+                node.getBoundsInScreen(r)
+                out.append(node.className?.toString()?.substringAfterLast('.')).append(" click=")
+                    .append(node.isClickable).append(" [").append(r.left).append(",").append(r.top)
+                    .append("][").append(r.right).append(",").append(r.bottom).append("] '")
+                    .append(txt.take(30)).append("' '").append(desc.take(30)).append("'\n")
+            }
+            for (i in 0 until node.childCount) {
+                val child = node.getChild(i) ?: continue
+                collectText(child, out, depth + 1)
+            }
+        } catch (e: Exception) {
+        }
+    }
+
+    /**
+     * The bounds of the node whose text is exactly [text] (e.g. "IN TIME").
+     * The punch card's caption is matched this way on purpose: the generic search can
+     * return a wide container that spans both columns, which would make the other
+     * column look "blocked".
+     */
+    fun findExactTextRect(packageName: String, text: String): android.graphics.Rect? {
+        var best: android.graphics.Rect? = null
+        var bestArea = Int.MAX_VALUE
+        val roots = mutableListOf<AccessibilityNodeInfo>()
+        try {
+            for (w in windows) {
+                val root = w.root ?: continue
+                if (root.packageName?.toString() == packageName) roots.add(root)
+            }
+            rootInActiveWindow?.let { roots.add(it) }
+        } catch (e: Exception) {
+        }
+        for (root in roots) {
+            val found = findExactText(root, text, 0)
+            if (found != null) {
+                val area = found.width() * found.height()
+                if (area in 1 until bestArea) {
+                    bestArea = area
+                    best = found
+                }
+            }
+        }
+        return best
+    }
+
+    private fun findExactText(
+        node: AccessibilityNodeInfo,
+        text: String,
+        depth: Int
+    ): android.graphics.Rect? {
+        if (depth > 14) return null
+        try {
+            if (node.text?.toString()?.trim().equals(text, ignoreCase = true)) {
+                val r = android.graphics.Rect()
+                node.getBoundsInScreen(r)
+                if (r.width() > 0 && r.height() > 0) return r
+            }
+            for (i in 0 until node.childCount) {
+                val child = node.getChild(i) ?: continue
+                val hit = findExactText(child, text, depth + 1)
+                if (hit != null) return hit
+            }
+        } catch (e: Exception) {
+        }
+        return null
+    }
+
+    /**
+     * The recorded clock value of a punch card, e.g. "09:39 AM" above the "IN TIME"
+     * caption. This is the exact spot the user taps by hand ("the same spot where
+     * the OUT TIME is recorded"), and it is what the automation must hit.
+     *
+     * @param left/right the horizontal band of the card (from the caption bounds)
+     * @param aboveY the caption's top edge: the value sits just above it
+     */
+    fun findPunchValueRect(
+        packageName: String,
+        left: Int,
+        right: Int,
+        captionTop: Int
+    ): android.graphics.Rect? = findPunchValue(packageName, left, right, captionTop)?.first
+
+    /**
+     * Same lookup, but also returns the recorded time text ("09:39 AM"). The text is
+     * what proves a punch landed: the clock on the card changes.
+     */
+    fun findPunchValue(
+        packageName: String,
+        left: Int,
+        right: Int,
+        captionTop: Int
+    ): Pair<android.graphics.Rect, String>? {
+        val pattern = Regex("""\b\d{1,2}:\d{2}\s?(AM|PM)?\b""", RegexOption.IGNORE_CASE)
+        var best: Pair<android.graphics.Rect, String>? = null
+        val roots = mutableListOf<AccessibilityNodeInfo>()
+        try {
+            for (w in windows) {
+                val root = w.root ?: continue
+                if (root.packageName?.toString() == packageName) roots.add(root)
+            }
+            rootInActiveWindow?.let { roots.add(it) }
+        } catch (e: Exception) {
+        }
+        for (root in roots) {
+            findPunchValueNode(root, pattern, left, right, captionTop, 0) { r, t ->
+                if (best == null) best = r to t
+            }
+        }
+        return best
+    }
+
+    private fun findPunchValueNode(
+        node: AccessibilityNodeInfo,
+        pattern: Regex,
+        left: Int,
+        right: Int,
+        captionTop: Int,
+        depth: Int,
+        onFound: (android.graphics.Rect, String) -> Unit
+    ) {
+        if (depth > 14) return
+        try {
+            val txt = (node.text?.toString() ?: "").trim()
+            if (txt.isNotEmpty() && pattern.matches(txt)) {
+                val r = android.graphics.Rect()
+                node.getBoundsInScreen(r)
+                val inBand = r.right > left && r.left < right
+                // The recorded punch sits right above the caption. The live clock
+                // further up the card must not be mistaken for it.
+                val justAbove = r.bottom <= captionTop + 4 && r.bottom >= captionTop - 34
+                if (inBand && justAbove) {
+                    onFound(r, txt)
+                    return
+                }
+            }
+            for (i in 0 until node.childCount) {
+                val child = node.getChild(i) ?: continue
+                findPunchValueNode(child, pattern, left, right, captionTop, depth + 1, onFound)
+            }
+        } catch (e: Exception) {
+        }
+    }
+
     fun getScreenTextFor(packageName: String): String {
         val root = rootForPackage(packageName) ?: return ""
         val sb = StringBuilder()
         extractText(root, sb)
         return sb.toString()
+    }
+
+    /**
+     * Every clickable/button-like node of a package with its bounds. Used to work out
+     * where the real punch card is: the label text ("IN TIME" / "OUT TIME") is only a
+     * caption, the tappable card is a separate node.
+     */
+    fun dumpClickableNodes(packageName: String): String {
+        val out = StringBuilder()
+        val seenRoots = mutableSetOf<Int>()
+        try {
+            for (w in windows) {
+                val root = w.root ?: continue
+                if (root.packageName?.toString() != packageName) continue
+                if (seenRoots.add(System.identityHashCode(root))) {
+                    out.append("-- window root --\n")
+                    collectClickable(root, out, 0)
+                }
+            }
+            val active = rootInActiveWindow
+            if (active != null && seenRoots.add(System.identityHashCode(active))) {
+                out.append("-- active window root --\n")
+                collectClickable(active, out, 0)
+            }
+        } catch (e: Exception) {
+            out.append("ERR ").append(e.message)
+        }
+        return out.toString()
+    }
+
+    private fun collectClickable(node: AccessibilityNodeInfo, out: StringBuilder, depth: Int) {
+        if (depth > 12) return
+        try {
+            val cls = node.className?.toString() ?: ""
+            val clickable = node.isClickable
+            if (clickable || cls.contains("Button")) {
+                val r = android.graphics.Rect()
+                node.getBoundsInScreen(r)
+                val txt = (node.text?.toString() ?: "").take(24)
+                val desc = (node.contentDescription?.toString() ?: "").take(24)
+                out.append(cls).append(" clickable=").append(clickable)
+                    .append(" bounds=[").append(r.left).append(",").append(r.top)
+                    .append("][").append(r.right).append(",").append(r.bottom).append("]")
+                    .append(" text='").append(txt).append("' desc='").append(desc).append("'")
+                    .append('\n')
+            }
+            for (i in 0 until node.childCount) {
+                val child = node.getChild(i) ?: continue
+                collectClickable(child, out, depth + 1)
+            }
+        } catch (e: Exception) {
+            // A dead node while walking the tree is not fatal.
+        }
     }
 
     private fun extractText(node: AccessibilityNodeInfo, sb: StringBuilder) {
@@ -850,6 +1201,12 @@ class AutoMateAccessibilityService : AccessibilityService() {
         var instance: AutoMateAccessibilityService? = null
             private set
 
+        /** Wall clock of the last unbind, so a watchdog can tell "still connecting"
+         *  from "quietly dropped by the ROM". 0 when never bound this process. */
+        @Volatile
+        var lastUnboundAtMs: Long = 0L
+            private set
+
         fun requireInstance(): AutoMateAccessibilityService {
             return instance ?: throw IllegalStateException(
                 "Accessibility Service not running. Enable it in Settings > Accessibility > AutoMate."
@@ -864,6 +1221,20 @@ class AutoMateAccessibilityService : AccessibilityService() {
          */
         fun isEnabled(context: Context): Boolean {
             val serviceComponent = ComponentName(context, AutoMateAccessibilityService::class.java)
+
+            // MIUI turns the master switch off (often after a reboot) while leaving the
+            // service in the list. "Listed" is not "enabled": nothing binds with the
+            // master switch off, so every tap would fail silently.
+            val masterOn = try {
+                Settings.Secure.getInt(
+                    context.contentResolver,
+                    Settings.Secure.ACCESSIBILITY_ENABLED,
+                    0
+                ) == 1
+            } catch (_: SecurityException) {
+                false
+            }
+            if (!masterOn) return false
 
             val enabledServices = try {
                 Settings.Secure.getString(
@@ -900,6 +1271,104 @@ class AutoMateAccessibilityService : AccessibilityService() {
 
         /** True once the OS has actually bound us, meaning UI automation can run. */
         val isBound: Boolean get() = instance != null
+
+        /**
+         * Forces the framework to re-bind an accessibility service that is still listed
+         * as enabled but is no longer bound.
+         *
+         * Why this exists: MIUI/HyperOS (and aggressive battery managers) silently drop
+         * the binding while leaving `enabled_accessibility_services` untouched. The app
+         * then looks enabled, yet every tap fails until the user walks through the
+         * Accessibility settings dialog again. Writing the same value back is a no-op for
+         * the framework, so the component is briefly removed and re-added. Other enabled
+         * services are preserved.
+         *
+         * Needs WRITE_SECURE_SETTINGS (granted once over adb:
+         * `adb shell pm grant com.automate android.permission.WRITE_SECURE_SETTINGS`).
+         */
+        fun forceRebind(context: Context): Boolean {
+            val componentName = ComponentName(context, AutoMateAccessibilityService::class.java)
+            val component = componentName.flattenToShortString()
+            val resolver = context.contentResolver
+
+            fun entries(): List<String> = try {
+                (Settings.Secure.getString(
+                    resolver,
+                    Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+                ) ?: "").split(':').map { it.trim() }.filter { it.isNotEmpty() }
+            } catch (e: SecurityException) {
+                Log.w(TAG, "forceRebind: cannot read accessibility settings", e)
+                emptyList()
+            }
+
+            fun listed(): Boolean = entries().any {
+                it.equals(component, ignoreCase = true) ||
+                    it.equals(componentName.flattenToString(), ignoreCase = true)
+            }
+
+            fun waitFor(condition: () -> Boolean, timeoutMs: Long): Boolean {
+                val deadline = System.currentTimeMillis() + timeoutMs
+                while (System.currentTimeMillis() < deadline) {
+                    if (condition()) return true
+                    Thread.sleep(100)
+                }
+                return condition()
+            }
+
+            // A service the framework has marked as "crashed" (MIUI killed the process,
+            // or the service threw) is never re-bound while it stays in the enabled
+            // list — not even after a reboot. Writing the same value back is a no-op.
+            // Only a real off/on cycle clears that state, so: remove, wait until the
+            // removal is observed, pause, re-add, then wait for an actual binding.
+            repeat(3) { attempt ->
+                try {
+                    val others = entries().filterNot {
+                        it.equals(component, ignoreCase = true) ||
+                            it.equals(componentName.flattenToString(), ignoreCase = true)
+                    }
+                    Settings.Secure.putString(
+                        resolver,
+                        Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+                        others.joinToString(":")
+                    )
+                    waitFor({ !listed() }, 2_000)
+                    Thread.sleep(400L + 800L * attempt)
+                    Settings.Secure.putString(
+                        resolver,
+                        Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+                        (others + component).joinToString(":")
+                    )
+                    Settings.Secure.putInt(
+                        resolver,
+                        Settings.Secure.ACCESSIBILITY_ENABLED,
+                        1
+                    )
+                    Log.i(TAG, "forceRebind: attempt ${attempt + 1} toggled, waiting for bind")
+                    if (waitFor({ instance != null }, 5_000)) {
+                        Log.i(TAG, "forceRebind: bound on attempt ${attempt + 1}")
+                        return true
+                    }
+                    Log.w(TAG, "forceRebind: attempt ${attempt + 1} did not bind")
+                    Thread.sleep(1_000L * (attempt + 1))
+                } catch (e: SecurityException) {
+                    Log.w(TAG, "forceRebind: WRITE_SECURE_SETTINGS not granted", e)
+                    return false
+                } catch (e: Exception) {
+                    Log.w(TAG, "forceRebind attempt ${attempt + 1} failed", e)
+                }
+            }
+            return instance != null
+        }
+
+        /**
+         * Kicks the service back to life when it is enabled but not bound.
+         * Returns the live instance when one is already available.
+         */
+        fun ensureBound(context: Context): AutoMateAccessibilityService? {
+            instance?.let { return it }
+            forceRebind(context)
+            return instance
+        }
 
         /**
          * Whether [packageName] currently owns a window, checked without needing a bound

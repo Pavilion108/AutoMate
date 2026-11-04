@@ -1,5 +1,6 @@
 package com.automate.ui.geofencemanager
 
+import android.content.Context
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -9,9 +10,11 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.automate.domain.model.GeofenceLocation
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -22,6 +25,7 @@ fun GeofenceManagerScreen(
 ) {
     val uiState by viewModel.uiState.collectAsState()
     var showAddDialog by remember { mutableStateOf(false) }
+    var editTarget by remember { mutableStateOf<GeofenceLocation?>(null) }
 
     Scaffold(
         topBar = {
@@ -85,6 +89,9 @@ fun GeofenceManagerScreen(
                                 style = MaterialTheme.typography.bodySmall
                             )
                         }
+                        IconButton(onClick = { editTarget = location }) {
+                            Icon(Icons.Default.Edit, "Edit", tint = MaterialTheme.colorScheme.primary)
+                        }
                         IconButton(onClick = { viewModel.deleteLocation(location.id) }) {
                             Icon(Icons.Default.Delete, "Delete", tint = MaterialTheme.colorScheme.error)
                         }
@@ -105,6 +112,73 @@ fun GeofenceManagerScreen(
             }
         )
     }
+
+    editTarget?.let { location ->
+        EditLocationDialog(
+            location = location,
+            onDismiss = { editTarget = null },
+            onSave = { name, lat, lng ->
+                viewModel.updateLocation(location.id, name, lat, lng)
+                editTarget = null
+            }
+        )
+    }
+}
+
+@Composable
+fun EditLocationDialog(
+    location: GeofenceLocation,
+    onDismiss: () -> Unit,
+    onSave: (String, Double, Double) -> Unit
+) {
+    var name by remember { mutableStateOf(location.name) }
+    var latitude by remember { mutableStateOf(location.latitude.toString()) }
+    var longitude by remember { mutableStateOf(location.longitude.toString()) }
+    val valid = name.isNotBlank() &&
+        latitude.toDoubleOrNull() != null &&
+        longitude.toDoubleOrNull() != null
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Edit Location") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Location Name") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = latitude,
+                    onValueChange = { latitude = it },
+                    label = { Text("Latitude") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = longitude,
+                    onValueChange = { longitude = it },
+                    label = { Text("Longitude") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text(
+                    "Radius: ${location.radiusMeters.toInt()}m — change Geofence Radius in Settings to adjust all locations",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    onSave(name.trim(), latitude.trim().toDouble(), longitude.trim().toDouble())
+                },
+                enabled = valid
+            ) { Text("Save") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
 }
 
 @Composable
@@ -112,10 +186,16 @@ fun AddLocationDialog(
     onDismiss: () -> Unit,
     onAdd: (String, Double, Double, Float) -> Unit
 ) {
+    val context = LocalContext.current
+    // Prefill with the Settings radius: that value is the master for every location.
+    val settingsRadius = remember {
+        context.getSharedPreferences("automate_prefs", Context.MODE_PRIVATE)
+            .getFloat("geofence_radius", 200f)
+    }
     var name by remember { mutableStateOf("") }
     var latitude by remember { mutableStateOf("") }
     var longitude by remember { mutableStateOf("") }
-    var radius by remember { mutableStateOf("200") }
+    var radius by remember { mutableStateOf(settingsRadius.toInt().toString()) }
 
     AlertDialog(
         onDismissRequest = onDismiss,

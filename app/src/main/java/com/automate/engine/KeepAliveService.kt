@@ -34,13 +34,19 @@ class KeepAliveService : Service() {
     private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     private var watchdogJob: Job? = null
     private var rebindAttempts = 0
+    private var unboundPasses = 0
     private var actionRequiredShown = false
     private var wakeLock: PowerManager.WakeLock? = null
 
-    // Foreground GPS location tracking (true 3-second intervals)
+    // Foreground GPS location tracking (raw GPS/network + Play Services fused).
+    // The fused client is the fastest and most reliable source near the office, so
+    // it leads; raw listeners stay as a belt-and-braces fallback on quirky ROMs.
     private var locationManager: LocationManager? = null
     private var gpsListener: LocationListener? = null
     private var networkListener: LocationListener? = null
+    private var fusedClient: FusedLocationProviderClient? = null
+    private var fusedCallback: LocationCallback? = null
+    private var fusedIntervalMs = DEFAULT_INTERVAL_MS
     private var isLocationTracking = false
 
     override fun onCreate() {
@@ -60,6 +66,9 @@ class KeepAliveService : Service() {
             ACTION_CHECK_AND_REBIND -> attemptRebind()
             ACTION_START_LOCATION_TRACKING -> startForegroundLocationTracking()
             ACTION_STOP_LOCATION_TRACKING -> stopForegroundLocationTracking()
+            ACTION_SET_LOCATION_RATE -> setLocationRate(
+                intent.getLongExtra(EXTRA_LOCATION_INTERVAL_MS, DEFAULT_INTERVAL_MS)
+            )
         }
         return START_STICKY
     }
@@ -78,14 +87,7 @@ class KeepAliveService : Service() {
 
         gpsListener = object : LocationListener {
             override fun onLocationChanged(location: Location) {
-                Log.d(TAG, "Foreground GPS: ${location.latitude}, ${location.longitude} (acc: ${location.accuracy}m)")
-                val broadcastIntent = Intent(ACTION_LOCATION_UPDATE).apply {
-                    putExtra("latitude", location.latitude)
-                    putExtra("longitude", location.longitude)
-                    putExtra("accuracy", location.accuracy)
-                    setPackage(packageName)
-                }
-                sendBroadcast(broadcastIntent)
+                broadcastLocation(location)
             }
             @Deprecated("Deprecated in Java")
             override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
@@ -101,7 +103,7 @@ class KeepAliveService : Service() {
         @Suppress("MissingPermission")
         locationManager?.requestLocationUpdates(
             LocationManager.GPS_PROVIDER,
-            3_000L,
+            fusedIntervalMs,
             2f,
             gpsListener!!
         )
@@ -116,8 +118,84 @@ class KeepAliveService : Service() {
             gpsListener!!
         )
 
+        startFusedUpdates(fusedIntervalMs)
+
         isLocationTracking = true
-        Log.i(TAG, "Foreground GPS location tracking started (GPS 3s/2m, network 2s)")
+        Log.i(TAG, "Foreground location tracking started (raw GPS+network, fused ${fusedIntervalMs}ms)")
+    }
+
+    /** One place where every source funnels its fixes into a single app-local broadcast. */
+    private fun broadcastLocation(location: Location) {
+        Log.d(TAG, "Location: ${location.latitude}, ${location.longitude} (acc: ${location.accuracy}m, ${location.provider})")
+        val broadcastIntent = Intent(ACTION_LOCATION_UPDATE).apply {
+            putExtra("latitude", location.latitude)
+            putExtra("longitude", location.longitude)
+            putExtra("accuracy", location.accuracy)
+            setPackage(packageName)
+        }
+        sendBroadcast(broadcastIntent)
+    }
+
+    /**
+     * Play Services fused updates (the canonical android/location-samples pattern):
+     * GPS + Wi-Fi + cell fused by Google, which locks faster than raw GPS indoors.
+     */
+    private fun startFusedUpdates(intervalMs: Long) {
+        try {
+            val client = fusedClient ?: LocationServices.getFusedLocationProviderClient(this)
+                .also { fusedClient = it }
+
+            fusedCallback?.let { old -> try { client.removeLocationUpdates(old) } catch (_: Exception) {} }
+
+            val callback = object : LocationCallback() {
+                override fun onLocationResult(result: LocationResult) {
+                    result.lastLocation?.let { broadcastLocation(it) }
+                }
+            }
+            fusedCallback = callback
+
+            val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, intervalMs)
+                .setMinUpdateIntervalMillis(intervalMs / 2)
+                .setMinUpdateDistanceMeters(0f)
+                .setWaitForAccurateLocation(false)
+                .build()
+
+            client.requestLocationUpdates(request, callback, Looper.getMainLooper())
+        } catch (e: SecurityException) {
+            Log.w(TAG, "Fused location unavailable (permission)", e)
+        } catch (e: Exception) {
+            Log.w(TAG, "Fused location unavailable", e)
+        }
+    }
+
+    /**
+     * Adaptive rate: slow (3s) during normal tracking, maximum speed (1s) while the
+     * user is approaching a saved location. TriggerManager flips this when the
+     * 2 km approach ring fires.
+     */
+    private fun setLocationRate(intervalMs: Long) {
+        val clamped = intervalMs.coerceIn(1_000L, 60_000L)
+        if (clamped == fusedIntervalMs) return
+        fusedIntervalMs = clamped
+
+        if (!isLocationTracking) return
+        Log.i(TAG, "Location rate now ${clamped}ms")
+
+        try {
+            val listener = gpsListener
+            if (listener != null) {
+                @Suppress("MissingPermission")
+                locationManager?.requestLocationUpdates(
+                    LocationManager.GPS_PROVIDER,
+                    clamped,
+                    2f,
+                    listener
+                )
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not adjust raw GPS rate", e)
+        }
+        startFusedUpdates(clamped)
     }
 
     private fun stopForegroundLocationTracking() {
@@ -125,8 +203,10 @@ class KeepAliveService : Service() {
         networkListener?.let { locationManager?.removeUpdates(it) }
         gpsListener = null
         networkListener = null
+        fusedCallback?.let { cb -> try { fusedClient?.removeLocationUpdates(cb) } catch (_: Exception) {} }
+        fusedCallback = null
         isLocationTracking = false
-        Log.i(TAG, "Foreground GPS location tracking stopped")
+        Log.i(TAG, "Foreground location tracking stopped")
     }
 
     override fun onDestroy() {
@@ -154,10 +234,28 @@ class KeepAliveService : Service() {
     }
 
     private suspend fun runWatchdogPass() {
-        val accEnabled = isAccessibilityServiceEnabled()
+        val listed = isAccessibilityServiceEnabled()
+        val bound = AutoMateAccessibilityService.isBound
         AccessibilityNotifier.clear(this@KeepAliveService)
 
-                if (!accEnabled) {
+                if (listed && !bound) {
+                    // The nasty case: the OS still lists us as enabled, but the binding
+                    // was dropped (MIUI/HyperOS does this after a while). Every tap then
+                    // fails while the settings screen happily shows "on". Toggling the
+                    // secure setting forces a re-bind, with no dialog for the user.
+                    unboundPasses++
+                    rebindAttempts = 0
+                    actionRequiredShown = false
+                    Log.w(TAG, "Accessibility listed but NOT bound (pass $unboundPasses)")
+                    if (unboundPasses >= 2) {
+                        unboundPasses = 0
+                        val kicked = withContext(Dispatchers.IO) {
+                            AutoMateAccessibilityService.forceRebind(this@KeepAliveService)
+                        }
+                        if (!kicked) tryShellRebind()
+                    }
+                } else if (!listed) {
+                    unboundPasses = 0
                     rebindAttempts++
                     Log.w(TAG, "Accessibility OFF (attempt $rebindAttempts)")
 
@@ -184,17 +282,24 @@ class KeepAliveService : Service() {
                         }
                     }
 
-                    // Verify rather than assume: only claim success if the OS agrees.
-                    if (isAccessibilityServiceEnabled()) {
+                    // Turning the switch on is not enough: the framework may still keep
+                    // us in its crashed set. Clear that and wait for a real binding.
+                    if (!AutoMateAccessibilityService.isBound) {
+                        withContext(Dispatchers.IO) {
+                            AutoMateAccessibilityService.forceRebind(this@KeepAliveService)
+                        }
+                    }
+                    if (isAccessibilityServiceEnabled() && AutoMateAccessibilityService.isBound) {
                         rebindAttempts = 0
                         actionRequiredShown = false
-                        Log.i(TAG, "Accessibility re-enabled")
+                        Log.i(TAG, "Accessibility re-enabled and bound")
                     }
                 } else {
-                    if (rebindAttempts > 0) {
-                        Log.i(TAG, "Accessibility recovered after $rebindAttempts attempts")
+                    if (rebindAttempts > 0 || unboundPasses > 0) {
+                        Log.i(TAG, "Accessibility healthy (bound)")
                     }
                     rebindAttempts = 0
+                    unboundPasses = 0
                     actionRequiredShown = false
                 }
 
@@ -213,12 +318,26 @@ class KeepAliveService : Service() {
     private fun attemptRebind() {
         val serviceString = ComponentName(this, AutoMateAccessibilityService::class.java).flattenToShortString()
 
-        // Method 1: Direct Settings.Secure write (needs WRITE_SECURE_SETTINGS)
+        // Method 1: Direct Settings.Secure write (needs WRITE_SECURE_SETTINGS).
+        // Merge instead of replace: overwriting the list silently disabled every other
+        // accessibility service the user had turned on.
         try {
+            val current = Settings.Secure.getString(
+                contentResolver,
+                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+            ) ?: ""
+            val entries = current.split(':')
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+            val merged = if (entries.any { it.equals(serviceString, ignoreCase = true) }) {
+                entries.joinToString(":")
+            } else {
+                (entries + serviceString).joinToString(":")
+            }
             Settings.Secure.putString(
                 contentResolver,
                 Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
-                serviceString
+                merged
             )
             Settings.Secure.putInt(
                 contentResolver,
@@ -330,8 +449,8 @@ class KeepAliveService : Service() {
     // === Notification ===
 
     private fun buildNotification(): Notification {
-        val accEnabled = isAccessibilityServiceEnabled()
-        val statusText = if (accEnabled) "Active - Monitoring" else "Accessibility OFF - Reconnecting..."
+        val accEnabled = isAccessibilityServiceEnabled() && AutoMateAccessibilityService.isBound
+        val statusText = if (accEnabled) "Active - Monitoring" else "Accessibility off/unbound - reconnecting..."
 
         val intent = Intent(this, MainActivity::class.java)
         val pendingIntent = PendingIntent.getActivity(
@@ -389,15 +508,28 @@ class KeepAliveService : Service() {
         const val ACTION_CHECK_AND_REBIND = "CHECK_AND_REBIND"
         const val ACTION_START_LOCATION_TRACKING = "START_LOCATION_TRACKING"
         const val ACTION_STOP_LOCATION_TRACKING = "STOP_LOCATION_TRACKING"
+        const val ACTION_SET_LOCATION_RATE = "SET_LOCATION_RATE"
+        const val EXTRA_LOCATION_INTERVAL_MS = "interval_ms"
+        const val DEFAULT_INTERVAL_MS = 3_000L
+        const val APPROACH_INTERVAL_MS = 1_000L
         const val ACTION_LOCATION_UPDATE = "com.automate.LOCATION_UPDATE"
 
         /** True only while the service is actually alive. */
         @Volatile
         private var running = false
 
+        /** Public read-only view so callers can avoid resurrecting a stopped service. */
+        val isRunning: Boolean get() = running
+
         fun start(context: Context) {
             val intent = Intent(context, KeepAliveService::class.java)
-            context.startForegroundService(intent)
+            try {
+                context.startForegroundService(intent)
+            } catch (e: Exception) {
+                // Android 12+ may refuse a foreground-service start from the
+                // background. The alarm-driven paths retry later; never crash here.
+                Log.w(TAG, "Could not start keep-alive service: ${e.message}")
+            }
         }
 
         /**

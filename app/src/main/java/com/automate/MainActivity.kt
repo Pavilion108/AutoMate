@@ -16,12 +16,17 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
 import androidx.navigation.compose.rememberNavController
 import com.automate.engine.AutoMateAccessibilityService
 import com.automate.engine.KeepAliveService
 import com.automate.engine.TaskRunner
+import com.automate.engine.TriggerManager
 import com.automate.ui.navigation.AppNavHost
 import com.automate.ui.navigation.Screen
 import com.automate.ui.theme.AutoMateTheme
@@ -33,6 +38,9 @@ class MainActivity : ComponentActivity() {
 
     @Inject lateinit var taskRunner: TaskRunner
 
+    /** Set when the QS tile / app shortcut wants the Voice screen opened (and listening). */
+    private var openVoiceRequest by mutableStateOf(false)
+
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { permissions ->
@@ -40,6 +48,7 @@ class MainActivity : ComponentActivity() {
         if (allGranted) {
             // Permissions granted, can proceed with location-based features
         }
+        requestOverlayPermissionOnce()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -54,6 +63,12 @@ class MainActivity : ComponentActivity() {
                     color = MaterialTheme.colorScheme.background
                 ) {
                     val navController = rememberNavController()
+                    LaunchedEffect(openVoiceRequest) {
+                        if (openVoiceRequest) {
+                            navController.navigate(Screen.Voice.createRoute(auto = true))
+                            openVoiceRequest = false
+                        }
+                    }
                     AppNavHost(navController = navController)
                 }
             }
@@ -92,6 +107,9 @@ class MainActivity : ComponentActivity() {
 
     private fun handleIntent(intent: Intent?) {
         when (intent?.action) {
+            "com.automate.OPEN_VOICE" -> {
+                openVoiceRequest = true
+            }
             "MORNING_PROMPT" -> {
                 taskRunner.sendMorningPrompt()
             }
@@ -101,6 +119,22 @@ class MainActivity : ComponentActivity() {
             "METRO_PROMPT" -> {
                 taskRunner.sendMetroPrompt()
             }
+            TriggerManager.ACTION_SHOW_NEARBY_MAP -> {
+                openNearbyMap()
+            }
+        }
+    }
+
+    /** Opens the live arrival mini-map from the notification fallback. */
+    private fun openNearbyMap() {
+        try {
+            val intent = Intent(this, com.automate.geofence.NearbyMapActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                putExtra(com.automate.geofence.NearbyMapActivity.EXTRA_MANUAL, true)
+            }
+            startActivity(intent)
+        } catch (e: Exception) {
+            Log.w("MainActivity", "Could not open the nearby map", e)
         }
     }
 
@@ -132,6 +166,30 @@ class MainActivity : ComponentActivity() {
 
         if (permissions.isNotEmpty()) {
             permissionLauncher.launch(permissions.toTypedArray())
+        } else {
+            requestOverlayPermissionOnce()
+        }
+    }
+
+    /**
+     * The live arrival mini-map is a background activity start, which Android blocks
+     * unless the app may draw over other apps. Ask once (special access screen) and
+     * remember that we did, so the user is not nagged on every launch.
+     */
+    private fun requestOverlayPermissionOnce() {
+        if (Settings.canDrawOverlays(this)) return
+        val prefs = getSharedPreferences("automate_prefs", MODE_PRIVATE)
+        if (prefs.getBoolean("overlay_permission_asked", false)) return
+        prefs.edit().putBoolean("overlay_permission_asked", true).apply()
+        try {
+            startActivity(
+                Intent(
+                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:$packageName")
+                )
+            )
+        } catch (e: Exception) {
+            Log.w("MainActivity", "Could not open the overlay permission screen", e)
         }
     }
 }

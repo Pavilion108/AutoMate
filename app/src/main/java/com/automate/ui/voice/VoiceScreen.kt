@@ -31,6 +31,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -46,6 +47,7 @@ import com.automate.voice.VoiceStage
 @Composable
 fun VoiceScreen(
     onNavigateBack: () -> Unit,
+    autoStart: Boolean = false,
     viewModel: VoiceViewModel = hiltViewModel()
 ) {
     val voice by viewModel.voice.collectAsState()
@@ -54,6 +56,13 @@ fun VoiceScreen(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) viewModel.toggleMic()
+    }
+
+    // QS tile / shortcut opens this screen and immediately starts listening.
+    LaunchedEffect(autoStart) {
+        if (autoStart && viewModel.hasMicPermission() && voice.stage == VoiceStage.IDLE) {
+            viewModel.toggleMic()
+        }
     }
 
     Scaffold(

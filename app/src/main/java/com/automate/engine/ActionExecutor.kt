@@ -59,6 +59,10 @@ class ActionExecutor @Inject constructor(
                 ActionType.REFRESH_LOCATION -> refreshLocation()
                 ActionType.POPUP_HANDLER -> handlePopups(action)
                 ActionType.SCHEDULE_TIME_OUT -> scheduleTimeOut(action.seconds)
+                ActionType.HTTP_REQUEST -> HttpActionRunner.httpRequest(action, variableStore)
+                ActionType.UPLOAD_FILE -> HttpActionRunner.uploadFile(action, variableStore)
+                ActionType.CODESPACE_PIPELINE ->
+                    CodespacePipeline.run(variableStore) { title, text -> showNotification(title, text) }.ok
                 ActionType.WAIT -> {
                     delay(action.seconds * 1000L)
                     true
@@ -235,12 +239,14 @@ class ActionExecutor @Inject constructor(
                 .setContentTitle(title)
                 .setContentText(text)
                 .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                .setOnlyAlertOnce(true)
                 .setContentIntent(pendingIntent)
                 .setAutoCancel(true)
                 .build()
 
+            val notifId = if (title.contains("Timesheet", ignoreCase = true)) 4001 else notificationId++
             val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            manager.notify(notificationId++, notification)
+            manager.notify(notifId, notification)
             true
         } catch (e: Exception) {
             Log.e(TAG, "Failed to show notification", e)

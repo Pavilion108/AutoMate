@@ -41,12 +41,24 @@ data class LocationUiModel(
     val isActive: Boolean
 )
 
+data class FillReview(
+    val lines: List<String>,
+    val detail: String,
+    val dry: Boolean
+)
+
 data class DashboardUiState(
     val isAccessibilityEnabled: Boolean = false,
     val isGeofenceEnabled: Boolean = false,
     val isArmed: Boolean = false,
     val tasks: List<TaskUiModel> = emptyList(),
-    val locations: List<LocationUiModel> = emptyList()
+    val locations: List<LocationUiModel> = emptyList(),
+    val fillReview: FillReview? = null,
+    val isSubmitting: Boolean = false,
+    /** Timesheet pipeline runs in dry mode (nothing written to the portal). */
+    val isPipelineDry: Boolean = true,
+    /** Overlay ("display pop-up windows") grant — needed for the live arrival map. */
+    val canDrawOverlays: Boolean = false
 )
 
 @HiltViewModel
@@ -68,10 +80,52 @@ class DashboardViewModel @Inject constructor(
     // Debounce flags to prevent duplicate execution
     private var isTimeInRunning = false
     private var isTimeOutRunning = false
+    private var isFillRunning = false
 
     init {
         loadData()
         checkAccessibilityService()
+    }
+
+    /** Reads the persisted pipeline mode (dry run by default). */
+    private fun isPipelineDry(): Boolean {
+        val prefs = getApplication<Application>().getSharedPreferences("automate_prefs", Context.MODE_PRIVATE)
+        return (prefs.getString("pipeline_dry", "1") ?: "1") != "0"
+    }
+
+    /**
+     * Switches the timesheet pipeline between dry run (nothing written to the portal)
+     * and live (fills and saves the weeks as drafts, still no submit). The choice is
+     * persisted in prefs and pushed into the variable store so both agree.
+     */
+    fun setPipelineDry(dry: Boolean) {
+        val context = getApplication<Application>()
+        context.getSharedPreferences("automate_prefs", Context.MODE_PRIVATE)
+            .edit()
+            .putString("pipeline_dry", if (dry) "1" else "0")
+            .apply()
+        viewModelScope.launch {
+            variableStore.setVariable("pipeline_dry", if (dry) "1" else "0", "STRING")
+            _uiState.update { it.copy(isPipelineDry = dry) }
+        }
+    }
+
+    /** Opens the live arrival mini-map (also used to verify it works). */
+    fun openLiveMap() {
+        triggerManager.openNearbyMap(manual = true)
+    }
+
+    /** Opens the "display pop-up windows" special access screen. */
+    fun requestOverlayPermission() {
+        try {
+            val intent = Intent(
+                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                android.net.Uri.parse("package:${getApplication<Application>().packageName}")
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            getApplication<Application>().startActivity(intent)
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not open the overlay permission screen", e)
+        }
     }
 
     private fun loadData() {
@@ -108,7 +162,17 @@ class DashboardViewModel @Inject constructor(
                     }
                 )
             }.collect { state ->
-                _uiState.value = state
+                _uiState.update { current ->
+                    current.copy(
+                        isAccessibilityEnabled = state.isAccessibilityEnabled,
+                        isGeofenceEnabled = state.isGeofenceEnabled,
+                        isArmed = state.isArmed,
+                        tasks = state.tasks,
+                        locations = state.locations,
+                        isPipelineDry = isPipelineDry(),
+                        canDrawOverlays = Settings.canDrawOverlays(getApplication())
+                    )
+                }
             }
         }
     }
@@ -267,5 +331,47 @@ class DashboardViewModel @Inject constructor(
 
     fun startMetroTicketBooking() {
         taskRunner.startMetroTicketFlow()
+    }
+
+    /**
+     * Phone-side trigger for the codespace timesheet pipeline: starts the codespace,
+     * uploads the trace file and watches the fill. No accessibility service needed.
+     */
+    fun startFillTimesheet() {
+        if (isFillRunning) {
+            Log.w(TAG, "Fill already running, ignoring duplicate tap")
+            return
+        }
+        isFillRunning = true
+        viewModelScope.launch {
+            try {
+                val result = taskRunner.runCodespaceFill()
+                if (result.ok && result.reportLines.isNotEmpty()) {
+                    _uiState.update {
+                        it.copy(fillReview = FillReview(result.reportLines, result.detail, result.dry))
+                    }
+                }
+            } finally {
+                isFillRunning = false
+            }
+        }
+    }
+
+    fun submitAllTimesheets() {
+        if (_uiState.value.isSubmitting) return
+        _uiState.update { it.copy(isSubmitting = true) }
+        viewModelScope.launch {
+            try {
+                if (taskRunner.submitTimesheets()) {
+                    _uiState.update { it.copy(fillReview = null) }
+                }
+            } finally {
+                _uiState.update { it.copy(isSubmitting = false) }
+            }
+        }
+    }
+
+    fun dismissFillReview() {
+        _uiState.update { it.copy(fillReview = null) }
     }
 }

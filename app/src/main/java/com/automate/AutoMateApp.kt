@@ -7,9 +7,10 @@ import android.app.NotificationManager
 import android.os.Build
 import android.os.PowerManager
 import android.util.Log
-import com.automate.engine.AccessibilityWatchdogWorker
-import com.automate.engine.KeepAliveService
+import com.automate.engine.AccessibilityJobService
+import com.automate.engine.TaskRunner
 import com.automate.engine.TriggerManager
+import com.automate.engine.VariableStore
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
@@ -28,52 +29,76 @@ class AutoMateApp : Application() {
         createNotificationChannels()
         initDefaultPrefs()
         requestBatteryOptimization()
+        AccessibilityJobService.schedule(this)
         restoreLocationAutomation()
+        syncPipelinePrefs()
     }
 
     /**
-     * Brings location automation back only when the day is actually switched on.
-     *
-     * This used to re-register geofences and start GPS on every launch, which was the
-     * fix for "geofences not registered" but meant the app ran all day even on days the
-     * user never went to the office. The morning prompt is now the only thing that arms
-     * the day, so startup just has to honour that flag.
+     * Pushes the codespace pipeline prefs (GitHub token, trace path) into the variable
+     * store at startup. The Settings screen writes them too, but relying on the user
+     * opening Settings once meant Fill Timesheet could run without a token.
+     */
+    private fun syncPipelinePrefs() {
+        try {
+            val prefs = getSharedPreferences("automate_prefs", MODE_PRIVATE)
+            val token = prefs.getString("github_token", "") ?: ""
+            val tracePath = prefs.getString("trace_file_path", "/sdcard/Download/trace.csv")
+                ?: "/sdcard/Download/trace.csv"
+            val dry = prefs.getString("pipeline_dry", "1") ?: "1"
+            val go = prefs.getString("pipeline_go", "2") ?: "2"
+            val entryPoint = EntryPointAccessors.fromApplication(
+                applicationContext, AutomationEntryPoint::class.java
+            )
+            val store = entryPoint.variableStore()
+            CoroutineScope(Dispatchers.IO + SupervisorJob()).launch {
+                try {
+                    store.setVariable("github_token", token.trim(), "STRING")
+                    store.setVariable("trace_file_path", tracePath.trim(), "STRING")
+                    store.setVariable("pipeline_dry", dry.trim(), "STRING")
+                    store.setVariable("pipeline_go", go.trim(), "STRING")
+                    Log.i(TAG, "Pipeline prefs synced to variables")
+                } catch (e: Exception) {
+                    Log.e(TAG, "Pipeline prefs sync failed", e)
+                }
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Could not resolve VariableStore for pipeline sync", e)
+        }
+    }
+
+    /**
+     * Restores only the work today's state needs. The decision lives in
+     * [TaskRunner.reconcileOnStartup] so that a launch, the accessibility job and a
+     * package update all converge on the same rules:
+     *  - commute watch before the punch
+     *  - dormant between time-in and the leave question
+     *  - nothing at all once the day is finished
      */
     private fun restoreLocationAutomation() {
         try {
             val entryPoint = EntryPointAccessors.fromApplication(
                 applicationContext, AutomationEntryPoint::class.java
             )
-            val triggerManager = entryPoint.triggerManager()
+            val taskRunner = entryPoint.taskRunner()
             CoroutineScope(Dispatchers.IO + SupervisorJob()).launch {
                 try {
-                    // The fence is cheap (Play Services does the geolocation math) and is
-                    // what wakes the app when a person crosses into the office on foot, by
-                    // car or on a bike. It must be alive even on days that were never
-                    // armed, so it is registered first, unconditionally.
-                    triggerManager.enableGeofences()
-
-                    if (!triggerManager.isArmed()) {
-                        Log.i(TAG, "Idle (not armed) — office fence active, skipping GPS tracking and watchdog")
-                        return@launch
-                    }
-                    // The watchdog only exists to keep the accessibility service bound while
-                    // automation is live, so it is armed-only too.
-                    AccessibilityWatchdogWorker.enqueue(applicationContext)
-                    triggerManager.startLocationTracking()
+                    taskRunner.reconcileOnStartup()
                 } catch (e: Exception) {
-                    Log.e(TAG, "Failed to restore location automation", e)
+                    Log.e(TAG, "Failed to reconcile automation state at startup", e)
                 }
             }
         } catch (e: Exception) {
-            Log.e(TAG, "Could not resolve TriggerManager for startup restore", e)
+            Log.e(TAG, "Could not resolve TaskRunner for startup reconcile", e)
         }
     }
 
     @EntryPoint
     @InstallIn(SingletonComponent::class)
     interface AutomationEntryPoint {
+        fun taskRunner(): TaskRunner
         fun triggerManager(): TriggerManager
+        fun variableStore(): VariableStore
     }
 
     private fun requestBatteryOptimization() {
@@ -94,7 +119,7 @@ class AutoMateApp : Application() {
         val prefs = getSharedPreferences("automate_prefs", MODE_PRIVATE)
         if (!prefs.contains("initialized")) {
             prefs.edit()
-                .putInt("work_hours", 9)
+                .putFloat("work_hours", 6f)
                 .putBoolean("morning_prompt_enabled", true)
                 .putFloat("geofence_radius", 200f)
                 .putFloat("exit_watch_distance", 150f)
