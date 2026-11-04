@@ -172,12 +172,13 @@ class TriggerManager @Inject constructor(
             .setNotificationResponsiveness(3_000) // 3 seconds — fast crossing responses
             .build()
 
+        val approachRadius = location.radiusMeters + APPROACH_FENCE_RADIUS_M
         val approachFence = Geofence.Builder()
             .setRequestId("approach_${location.id}")
             .setCircularRegion(
                 location.latitude,
                 location.longitude,
-                APPROACH_FENCE_RADIUS_M
+                approachRadius
             )
             .setExpirationDuration(Geofence.NEVER_EXPIRE)
             .setTransitionTypes(Geofence.GEOFENCE_TRANSITION_ENTER)
@@ -191,7 +192,7 @@ class TriggerManager @Inject constructor(
 
         return try {
             geofencingClient.addGeofences(request, geofencePendingIntent).await()
-            Log.i(TAG, "Geofence added: '${location.name}' r=${location.radiusMeters}m @ ${location.latitude},${location.longitude} (approach ring ${APPROACH_FENCE_RADIUS_M.toInt()}m)")
+            Log.i(TAG, "Geofence added: '${location.name}' r=${location.radiusMeters}m @ ${location.latitude},${location.longitude} (approach ring ${approachRadius.toInt()}m)")
             true
         } catch (e: Exception) {
             Log.e(TAG, "Failed to add geofence '${location.name}'", e)
@@ -355,13 +356,13 @@ class TriggerManager @Inject constructor(
 
     // === Proximity Mini-Map (Picture-in-Picture) ===
 
-    private val NEARBY_RADIUS_M = 2_000f
-    private val NEARBY_CLOSE_RADIUS_M = 2_600f
+    private val NEARBY_RADIUS_M = 1_000f
+    private val NEARBY_CLOSE_RADIUS_M = 1_500f
     private var nearbyMapVisible = false
 
     /**
      * Opens the live mini-map in Picture-in-Picture as soon as the user comes
-     * within [NEARBY_RADIUS_M] of a saved location while still waiting to clock
+     * within 1 km of a saved location radius while still waiting to clock
      * in, and closes it again if they move away without arriving. The crossing
      * itself closes it right before the action fires.
      */
@@ -391,15 +392,18 @@ class TriggerManager @Inject constructor(
         }
         val distance = currentLocation.distanceTo(target)
 
+        val approachThreshold = nearest.radiusMeters + NEARBY_RADIUS_M
+        val closeThreshold = nearest.radiusMeters + NEARBY_CLOSE_RADIUS_M
+
         when {
-            distance <= NEARBY_RADIUS_M && distance > nearest.radiusMeters -> {
+            distance <= approachThreshold && distance > nearest.radiusMeters -> {
                 if (!nearbyMapVisible) {
                     nearbyMapVisible = true
-                    Log.i(TAG, "Within ${NEARBY_RADIUS_M.toInt()}m of '${nearest.name}' (${distance.toInt()}m) — opening mini map")
+                    Log.i(TAG, "Within 1km of '${nearest.name}' (${distance.toInt()}m) — opening mini map")
                     openNearbyMap()
                 }
             }
-            distance > NEARBY_CLOSE_RADIUS_M -> {
+            distance > closeThreshold -> {
                 if (nearbyMapVisible) {
                     nearbyMapVisible = false
                     Log.i(TAG, "Moved away from '${nearest.name}' (${distance.toInt()}m) without arriving — closing mini map")
@@ -797,7 +801,7 @@ class TriggerManager @Inject constructor(
 
     companion object {
         private const val TAG = "TriggerManager"
-        private const val APPROACH_FENCE_RADIUS_M = 2_000f
+        private const val APPROACH_FENCE_RADIUS_M = 1_000f
         const val ACTION_SHOW_NEARBY_MAP = "com.automate.SHOW_NEARBY_MAP"
         private const val NEARBY_MAP_NOTIFICATION_ID = 4201
     }

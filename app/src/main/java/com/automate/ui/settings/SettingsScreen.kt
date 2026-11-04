@@ -14,6 +14,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.automate.engine.AutoMateAccessibilityService
@@ -34,6 +38,7 @@ fun SettingsScreen(
     var showMetroPromptDelayDialog by remember { mutableStateOf(false) }
     var showGithubTokenDialog by remember { mutableStateOf(false) }
     var showTracePathDialog by remember { mutableStateOf(false) }
+    var showScreenLockPinDialog by remember { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
@@ -88,6 +93,21 @@ fun SettingsScreen(
                 onClick = { showWorkHoursDialog = true },
                 modifier = Modifier.padding(start = 72.dp)
             ) { Text("Change") }
+
+            HorizontalDivider()
+
+            ListItem(
+                headlineContent = { Text("Screen Lock PIN") },
+                supportingContent = {
+                    val pin = uiState.screenLockPin
+                    Text(if (pin.isBlank()) "Not set — screen will not auto-unlock on location triggers" else "Saved (••••)")
+                },
+                leadingContent = { Icon(Icons.Default.Lock, null) }
+            )
+            TextButton(
+                onClick = { showScreenLockPinDialog = true },
+                modifier = Modifier.padding(start = 72.dp)
+            ) { Text(if (uiState.screenLockPin.isBlank()) "Set PIN" else "Change PIN") }
 
             HorizontalDivider()
 
@@ -243,6 +263,20 @@ fun SettingsScreen(
         )
     }
 
+    if (showScreenLockPinDialog) {
+        TextInputDialog(
+            title = "Screen Lock PIN",
+            initialValue = uiState.screenLockPin,
+            isPassword = true,
+            keyboardType = KeyboardType.NumberPassword,
+            onConfirm = { pin ->
+                viewModel.setScreenLockPin(pin)
+                showScreenLockPinDialog = false
+            },
+            onDismiss = { showScreenLockPinDialog = false }
+        )
+    }
+
     if (showMorningTimeDialog) {
         SimpleTimePickerDialog(
             initialHour = uiState.morningHour,
@@ -308,6 +342,8 @@ fun SettingsScreen(
 fun TextInputDialog(
     title: String,
     initialValue: String,
+    isPassword: Boolean = false,
+    keyboardType: KeyboardType = KeyboardType.Text,
     onConfirm: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -320,6 +356,8 @@ fun TextInputDialog(
                 value = value,
                 onValueChange = { value = it },
                 singleLine = true,
+                visualTransformation = if (isPassword) PasswordVisualTransformation() else VisualTransformation.None,
+                keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
                 modifier = Modifier.fillMaxWidth()
             )
         },

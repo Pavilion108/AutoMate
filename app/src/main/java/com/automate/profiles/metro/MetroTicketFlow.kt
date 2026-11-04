@@ -78,7 +78,7 @@ class MetroTicketFlow @Inject constructor(
                 if (success) {
                     Log.i(TAG, "Metro ticket booked successfully! Holding screen bright for AFC gate scanning.")
                     sendNotification("Metro Ticket Ready", "QR Code is on screen and ready to scan!")
-                    speaker.speak("Your Mumbai Metro ticket is booked and the QR code is ready to scan.")
+                    speaker.speak("Your Mumbai Metro ticket is ready. The QR code is on screen for scanning.")
                 } else {
                     Log.w(TAG, "Metro ticket booking could not complete automatically")
                     sendNotification("Booking Paused", "Please check WhatsApp to finish your ticket booking.")
@@ -115,20 +115,14 @@ class MetroTicketFlow @Inject constructor(
             Log.e(TAG, "Failed to launch bot chat")
             return false
         }
-        delay(2000)
 
-        // STEP 2: Send the initial message ("Hey" / "Hi")
+        // STEP 2: Send the initial message ("Hey" / "Hi") with rapid polling
         sendNotification("Booking Metro Ticket", "Sending '$message' to Metro agent...")
         if (!sendInitialMessage(service)) {
-            Log.w(TAG, "Could not click send button directly, retrying...")
-            delay(1000)
-            if (!sendInitialMessage(service)) {
-                Log.e(TAG, "Failed to send initial message")
-                return false
-            }
+            Log.e(TAG, "Failed to send initial message")
+            return false
         }
         Log.i(TAG, "Initial message sent successfully")
-        delay(2500)
 
         // STEP 3: Wait for bot response and click [Book Now]
         sendNotification("Booking Metro Ticket", "Waiting for bot menu...")
@@ -142,7 +136,6 @@ class MetroTicketFlow @Inject constructor(
             return false
         }
         Log.i(TAG, "Clicked initial Book Now quick reply")
-        delay(3000)
 
         // STEP 4: Bot sends second message with [ ↗ Book Now ] external link button
         sendNotification("Booking Metro Ticket", "Opening booking form...")
@@ -154,7 +147,7 @@ class MetroTicketFlow @Inject constructor(
         if (!clickedLink) {
             Log.w(TAG, "Link Book Now not clicked or already opening webview")
         }
-        delay(2500)
+        delay(600)
 
         // Dismiss WhatsApp bottom sheet ("Securely browse this business website" -> Continue) if present
         dismissSecuritySheet(service)
@@ -166,7 +159,6 @@ class MetroTicketFlow @Inject constructor(
             return false
         }
         Log.i(TAG, "Booking form filled and submitted successfully")
-        delay(3000)
 
         // STEP 6: Form submitted — returns to WhatsApp. Wait for Order / "Pay now"
         sendNotification("Booking Metro Ticket", "Awaiting payment option...")
@@ -180,36 +172,29 @@ class MetroTicketFlow @Inject constructor(
             return false
         }
         Log.i(TAG, "Clicked Pay now button")
-        delay(2000)
 
         // STEP 7: Confirm Payment sheet (com.whatsapp.payments.indiaupi.ui.IndiaUpiQuickBuyActivity)
-        sendNotification("Booking Metro Ticket", "Confirming payment method...")
+        // Rapidly click confirm payment to land right on the payment page
+        sendNotification("Booking Metro Ticket", "Opening payment page...")
         handleWhatsAppPaymentSheet(service)
-        delay(2000)
 
-        // STEP 8: If GPay or UPI opened, handle confirmation / alert user for credential
-        sendNotification("Booking Metro Ticket", "Processing payment...")
+        // STEP 8: Right on payment page: notify user & prompt payment
+        sendNotification("Metro Ticket Payment", "Please complete ₹20 payment")
+        speaker.speak("Please complete payment of twenty rupees for your Metro ticket")
         handleUPIPaymentPrompt(service)
 
-        // STEP 9: Wait for user / UPI payment to complete and return to WhatsApp
+        // STEP 9: Wait for user to complete payment
         waitForPaymentCompletion(service)
-        delay(2500)
 
-        // STEP 10: Bot sends eTicket confirmation message with [ View eTicket ]
+        // STEP 10: Bot sends eTicket confirmation: download media/open QR code
         sendNotification("Booking Metro Ticket", "Retrieving eTicket QR code...")
-        val clickedViewTicket = waitForTextAndClickLatest(
-            service,
-            listOf("View eTicket", "View e-Ticket", "View ticket", "eTicket", "e-Ticket"),
-            timeoutMs = 25000
-        )
-        if (!clickedViewTicket) {
-            Log.e(TAG, "View eTicket button not found")
+        val ticketReady = handleTicketArrival(service)
+        if (!ticketReady) {
+            Log.e(TAG, "Could not open eTicket QR code")
             return false
         }
-        Log.i(TAG, "Clicked View eTicket")
-        delay(3000)
 
-        // STEP 11: QR Code webview is on screen!
+        // STEP 11: QR Code is on screen!
         Log.i(TAG, "eTicket QR Code is displayed on screen!")
         return true
     }
@@ -232,7 +217,8 @@ class MetroTicketFlow @Inject constructor(
     }
 
     private suspend fun sendInitialMessage(service: AutoMateAccessibilityService): Boolean {
-        for (attempt in 1..8) {
+        val start = System.currentTimeMillis()
+        while (System.currentTimeMillis() - start < 6000) {
             // 1. Try finding send button by resource id
             val sendById = service.findNodeById("com.whatsapp:id/send")
             if (sendById != null && sendById.isVisibleToUser) {
@@ -258,7 +244,7 @@ class MetroTicketFlow @Inject constructor(
                 Log.i(TAG, "Tapped send button at coordinates ($sendX, $sendY)")
                 return true
             }
-            delay(1000)
+            delay(120)
         }
         return false
     }
@@ -269,8 +255,8 @@ class MetroTicketFlow @Inject constructor(
         destination: String,
         tripType: String
     ): Boolean {
-        // Wait for Webview to settle
-        delay(3000)
+        // Fast wait for Webview to settle
+        delay(1200)
         dismissSecuritySheet(service)
 
         val isDefaultRoute = source.contains("Andheri", ignoreCase = true) &&
@@ -279,15 +265,14 @@ class MetroTicketFlow @Inject constructor(
         // 1. Station Selection
         if (isDefaultRoute) {
             Log.i(TAG, "Selecting default route: Andheri → Azad Nagar")
-            // Verified coordinate for Fast booking chip [Andheri -> Azad Nagar]
             tapRatio(service, 0.333f, 0.270f) // (240, 445 on 720x1650)
         } else {
             Log.i(TAG, "Selecting custom route: $source → $destination")
             selectStationDropdown(service, isSource = true, station = source)
-            delay(1000)
+            delay(200)
             selectStationDropdown(service, isSource = false, station = destination)
         }
-        delay(1500)
+        delay(250)
 
         // 2. Trip Type: Return vs Single
         if (tripType.equals("Return", ignoreCase = true)) {
@@ -297,27 +282,27 @@ class MetroTicketFlow @Inject constructor(
             Log.i(TAG, "Selecting Single trip")
             tapRatio(service, 0.278f, 0.442f) // (200, 730 on 720x1650)
         }
-        delay(1500)
+        delay(300)
 
         // 3. Click Proceed Button
         Log.i(TAG, "Clicking Proceed button on form")
         tapRatio(service, 0.653f, 0.548f) // (470, 905 on 720x1650)
-        delay(2500)
+        delay(350)
 
         // 4. On Ticket Summary Screen, Click "Pay Online"
         Log.i(TAG, "Clicking Pay Online button on summary screen")
         tapRatio(service, 0.500f, 0.394f) // (360, 650 on 720x1650)
-        delay(2200)
+        delay(350)
 
         // 5. On "Select Your Online Options" Bottom Sheet, Click "UPI Payment"
         Log.i(TAG, "Selecting UPI Payment option")
         tapRatio(service, 0.750f, 0.809f) // (540, 1335 on 720x1650)
-        delay(2000)
+        delay(300)
 
         // 6. On "UPI Payment" Confirmation Dialog, Click "Continue"
         Log.i(TAG, "Clicking Continue on UPI Payment confirmation dialog")
         tapRatio(service, 0.500f, 0.485f) // (360, 800 on 720x1650)
-        delay(3500)
+        delay(400)
 
         return true
     }
@@ -342,7 +327,7 @@ class MetroTicketFlow @Inject constructor(
 
         if (triggerNode != null) {
             service.clickNodeRobustly(triggerNode)
-            delay(1200)
+            delay(500)
 
             val stationNode = service.findNodeByText(station)
                 ?: service.findNodeByTextContentDescription(station)
@@ -370,27 +355,26 @@ class MetroTicketFlow @Inject constructor(
     }
 
     private suspend fun handleWhatsAppPaymentSheet(service: AutoMateAccessibilityService) {
-        delay(2000)
-        for (i in 1..10) {
+        val start = System.currentTimeMillis()
+        while (System.currentTimeMillis() - start < 5000) {
             val confirmBtn = service.findNodeById("com.whatsapp:id/confirm_payment")
                 ?: service.findNodeByText("SEND PAYMENT", exact = false)
                 ?: service.findNodeByText("PAY WITH", exact = false)
                 ?: service.findNodeByTextContentDescription("SEND PAYMENT")
                 ?: service.findNodeByTextContentDescription("PAY WITH")
-            if (confirmBtn != null) {
-                service.clickNodeRobustly(confirmBtn)
+            if (confirmBtn != null && service.clickNodeRobustly(confirmBtn)) {
                 Log.i(TAG, "Clicked confirm payment button (${confirmBtn.text}) in WhatsApp sheet")
                 return
             }
-            delay(500)
+            delay(120)
         }
         tapRatio(service, 0.500f, 0.875f) // (360, 1440 on 720x1650)
         Log.i(TAG, "Tapped payment confirm button via coordinates")
     }
 
     private suspend fun handleUPIPaymentPrompt(service: AutoMateAccessibilityService) {
-        delay(1500)
-        for (attempt in 1..10) {
+        val start = System.currentTimeMillis()
+        while (System.currentTimeMillis() - start < 5000) {
             val root = service.rootInActiveWindow
             val pkg = root?.packageName?.toString() ?: ""
 
@@ -400,11 +384,10 @@ class MetroTicketFlow @Inject constructor(
                     ?: service.findNodeByText("Pay ₹20")
                     ?: service.findNodeByTextContentDescription("Pay ₹10")
                     ?: service.findNodeByText("Pay ₹10")
+                    ?: service.findNodeByText("Proceed to pay")
                 if (payBtn != null && payBtn.isClickable) {
                     service.clickNodeRobustly(payBtn)
                     Log.i(TAG, "Clicked Pay in GooglePay")
-                } else {
-                    speaker.speak("Please authenticate payment of twenty rupees")
                 }
                 return
             } else if (pkg.contains("settings") || pkg.contains("keyguard")) {
@@ -419,24 +402,122 @@ class MetroTicketFlow @Inject constructor(
                     return
                 }
             }
-            delay(500)
+            delay(150)
         }
     }
 
     private suspend fun waitForPaymentCompletion(service: AutoMateAccessibilityService) {
-        for (i in 1..60) {
+        Log.i(TAG, "Waiting for user to complete payment...")
+        val start = System.currentTimeMillis()
+        var notifSent = false
+
+        while (System.currentTimeMillis() - start < 120_000) { // 2 min timeout
             val text = service.getScreenText()
-            if (text.contains("View eTicket", ignoreCase = true) ||
-                text.contains("View e-Ticket", ignoreCase = true) ||
-                text.contains("Your eTicket", ignoreCase = true)) {
+            val hasTicket = text.contains("View eTicket", ignoreCase = true) ||
+                            text.contains("View e-Ticket", ignoreCase = true) ||
+                            text.contains("Your eTicket", ignoreCase = true) ||
+                            service.findNodeById("com.whatsapp:id/control_btn") != null ||
+                            service.findNodeById("com.whatsapp:id/thumb") != null
+
+            if (hasTicket) {
                 Log.i(TAG, "Payment completed, back in WhatsApp with eTicket ready")
                 return
             }
-            if (i % 6 == 0) {
-                sendNotification("Completing Payment", "Please complete payment in UPI / GPay (${i}s)...")
+
+            val root = service.rootInActiveWindow
+            val pkg = root?.packageName?.toString() ?: ""
+            if (pkg == MetroTicketProfile.WHATSAPP_PACKAGE) {
+                if (text.contains("Order placed", ignoreCase = true) ||
+                    text.contains("Payment completed", ignoreCase = true) ||
+                    text.contains("Payment successful", ignoreCase = true) ||
+                    text.contains("Paid", ignoreCase = true)) {
+                    Log.i(TAG, "Payment success detected in WhatsApp")
+                    return
+                }
             }
-            delay(1000)
+
+            if (!notifSent && (System.currentTimeMillis() - start > 1500)) {
+                sendNotification("Metro Ticket Payment", "Please complete payment in UPI / GPay")
+                notifSent = true
+            }
+
+            delay(200)
         }
+    }
+
+    private suspend fun handleTicketArrival(service: AutoMateAccessibilityService): Boolean {
+        Log.i(TAG, "Waiting for ticket arrival in chat...")
+        val start = System.currentTimeMillis()
+        var downloadClicked = false
+
+        while (System.currentTimeMillis() - start < 35_000) {
+            dismissSecuritySheet(service)
+
+            // A. Check if QR code webview or full image viewer is already open
+            val screenText = service.getScreenText()
+            if (screenText.contains("Gate Entry", ignoreCase = true) ||
+                (screenText.contains("Mumbai Metro", ignoreCase = true) && screenText.contains("Ticket", ignoreCase = true) && !screenText.contains("Pay", ignoreCase = true))) {
+                val root = service.rootInActiveWindow
+                val pkg = root?.packageName?.toString() ?: ""
+                if (pkg != MetroTicketProfile.WHATSAPP_PACKAGE || screenText.contains("Gate Entry", ignoreCase = true)) {
+                    Log.i(TAG, "Ticket viewer already visible on screen!")
+                    return true
+                }
+            }
+
+            // B. Check for "View eTicket" / "View e-Ticket" button
+            val viewTicketBtn = service.findNodeByText("View eTicket", exact = false)
+                ?: service.findNodeByText("View e-Ticket", exact = false)
+                ?: service.findNodeByText("View ticket", exact = false)
+                ?: service.findNodeByTextContentDescription("View eTicket")
+                ?: service.findNodeByTextContentDescription("View e-Ticket")
+            if (viewTicketBtn != null && viewTicketBtn.isVisibleToUser) {
+                val ok = service.clickNodeRobustly(viewTicketBtn)
+                if (ok) {
+                    Log.i(TAG, "Clicked View eTicket button!")
+                    delay(1200)
+                    dismissSecuritySheet(service)
+                    return true
+                }
+            }
+
+            // C. Check for download button on media/image message (com.whatsapp:id/control_btn)
+            val downloadBtn = service.findNodeById("com.whatsapp:id/control_btn")
+                ?: service.findNodeByTextContentDescription("Download")
+            if (downloadBtn != null && downloadBtn.isVisibleToUser && !downloadClicked) {
+                Log.i(TAG, "Found media download button in chat, clicking to download QR code...")
+                service.clickNodeRobustly(downloadBtn)
+                downloadClicked = true
+                delay(800)
+            }
+
+            // D. Check for downloaded image / thumbnail in chat
+            val thumb = service.findNodeById("com.whatsapp:id/thumb")
+                ?: service.findNodeById("com.whatsapp:id/image")
+                ?: service.findNodeById("com.whatsapp:id/media_container")
+            if (thumb != null && thumb.isVisibleToUser) {
+                val hasControl = service.findNodeById("com.whatsapp:id/control_btn")
+                if (hasControl == null) {
+                    Log.i(TAG, "Found downloaded ticket image thumbnail, clicking to open full-screen...")
+                    val ok = service.clickNodeRobustly(thumb)
+                    if (ok) {
+                        Log.i(TAG, "Opened full-screen QR code image!")
+                        delay(1000)
+                        return true
+                    }
+                }
+            }
+
+            // Keep scrolled to bottom
+            val scrollFab = service.findNodeById("com.whatsapp:id/scroll_to_bottom_btn")
+                ?: service.findNodeByTextContentDescription("Scroll to bottom")
+            if (scrollFab != null) {
+                service.clickNodeRobustly(scrollFab)
+            }
+
+            delay(150)
+        }
+        return false
     }
 
     private suspend fun waitForTextAndClickLatest(
@@ -445,16 +526,10 @@ class MetroTicketFlow @Inject constructor(
         timeoutMs: Long
     ): Boolean {
         val start = System.currentTimeMillis()
+        var lastSwipeTime = 0L
+
         while (System.currentTimeMillis() - start < timeoutMs) {
             dismissSecuritySheet(service)
-
-            // Try clicking scroll-to-bottom FAB if present
-            val scrollFab = service.findNodeById("com.whatsapp:id/scroll_to_bottom_btn")
-                ?: service.findNodeByTextContentDescription("Scroll to bottom")
-            if (scrollFab != null) {
-                service.clickNodeRobustly(scrollFab)
-                delay(400)
-            }
 
             val candidates = mutableListOf<AccessibilityNodeInfo>()
             for (target in targets) {
@@ -462,25 +537,29 @@ class MetroTicketFlow @Inject constructor(
             }
 
             if (candidates.isNotEmpty()) {
-                // Find the latest (bottom-most) clickable node
                 val best = candidates.maxByOrNull {
                     val r = Rect()
                     it.getBoundsInScreen(r)
                     r.bottom
                 }
-                if (best != null) {
-                    val clicked = service.clickNodeRobustly(best)
-                    if (clicked) {
-                        Log.i(TAG, "Clicked latest matching button for: ${targets.first()}")
-                        return true
-                    }
+                if (best != null && service.clickNodeRobustly(best)) {
+                    Log.i(TAG, "Clicked latest matching button for: ${targets.first()}")
+                    return true
                 }
-            } else {
-                // Scroll down slightly to reveal bottom buttons if cut off
-                val (w, h) = getScreenDimensions()
-                service.performSwipe(w / 2, (h * 0.75f).toInt(), w / 2, (h * 0.5f).toInt(), 200)
             }
-            delay(1000)
+
+            // Check scroll-to-bottom FAB
+            val scrollFab = service.findNodeById("com.whatsapp:id/scroll_to_bottom_btn")
+                ?: service.findNodeByTextContentDescription("Scroll to bottom")
+            if (scrollFab != null) {
+                service.clickNodeRobustly(scrollFab)
+            } else if (System.currentTimeMillis() - lastSwipeTime > 1500) {
+                val (w, h) = getScreenDimensions()
+                service.performSwipe(w / 2, (h * 0.75f).toInt(), w / 2, (h * 0.5f).toInt(), 150)
+                lastSwipeTime = System.currentTimeMillis()
+            }
+
+            delay(150)
         }
         return false
     }

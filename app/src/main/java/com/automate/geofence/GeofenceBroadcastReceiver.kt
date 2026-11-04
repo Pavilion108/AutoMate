@@ -167,6 +167,12 @@ class GeofenceBroadcastReceiver : BroadcastReceiver() {
                 taskRunner.sendMetroPrompt()
             }
 
+            // Manual test: start metro ticket booking flow directly
+            "START_METRO_TICKET" -> {
+                Log.i(TAG, "Test mode: starting metro ticket booking flow")
+                taskRunner.startMetroTicketFlow()
+            }
+
             // Manual test: send time-out prompt
             "TEST_TIMEOUT_PROMPT" -> {
                 Log.i(TAG, "Test mode: sending time-out prompt")
@@ -259,12 +265,12 @@ class GeofenceBroadcastReceiver : BroadcastReceiver() {
                 Geofence.GEOFENCE_TRANSITION_ENTER -> {
                     val approachOnly = triggeringGeofences.all { it.requestId.startsWith("approach_") }
                     if (approachOnly) {
-                        // Cheap 2 km ring crossed: start GPS so the live mini-map can
+                        // 1 km approach ring crossed: start GPS so the live mini-map can
                         // open and the crossing is caught within seconds.
-                        Log.i(TAG, "Approach ring entered — waking GPS and pre-binding accessibility")
+                        Log.i(TAG, "Approach ring (1 km) entered — waking GPS and pre-binding accessibility")
                         triggerManager.startLocationTracking()
                         triggerManager.forceLocationUpdate()
-                        // Pre-flight the automation layer 2 km out: if the ROM quietly
+                        // Pre-flight the automation layer 1 km out: if the ROM quietly
                         // dropped the accessibility binding, re-bind it now instead of
                         // discovering it at the fence and delaying the punch.
                         com.automate.engine.AutoMateAccessibilityService.ensureBound(context)

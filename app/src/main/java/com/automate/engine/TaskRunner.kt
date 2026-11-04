@@ -1389,6 +1389,12 @@ class TaskRunner @Inject constructor(
     }
 
     private suspend fun executeTimeInFlow(accountId: Long) {
+        val service = AutoMateAccessibilityService.instance
+        if (service != null && service.needsWakeOrUnlock()) {
+            Log.i(TAG, "Screen is off or locked — waking and clearing keyguard for time-in")
+            service.wakeAndUnlock()
+            delay(2500)
+        }
         // Automation depends on the phone staying awake and unlocked for the whole flow.
         // WRITE_SETTINGS is now granted, so raise the screen-off timeout and put it back
         // afterwards rather than asking the user to change it by hand.
@@ -1995,6 +2001,12 @@ class TaskRunner @Inject constructor(
             if (service == null) {
                 showStatusNotification("Error", "Accessibility service not bound. Try again in a moment.")
                 return@launch
+            }
+
+            if (service.needsWakeOrUnlock()) {
+                Log.i(TAG, "Screen is off or locked — waking and clearing keyguard for time-out")
+                service.wakeAndUnlock()
+                delay(2500)
             }
 
             if (!launchBeehiveAndDetect(service)) {

@@ -470,32 +470,178 @@ class AutoMateAccessibilityService : AccessibilityService() {
      * reliable wake on this device is the WakeActivity above the lock screen, so that is
      * what this uses; secure lockscreens are left alone.
      */
+    @dagger.hilt.EntryPoint
+    @dagger.hilt.InstallIn(dagger.hilt.components.SingletonComponent::class)
+    interface ServiceEntryPoint {
+        fun variableStore(): VariableStore
+    }
+
     fun wakeAndUnlock(): Boolean {
         var started = false
         try {
+            val pm = getSystemService(PowerManager::class.java)
+            if (pm != null && !pm.isInteractive) {
+                @Suppress("DEPRECATION")
+                val wl = pm.newWakeLock(
+                    PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP,
+                    "AutoMate:ScreenWake"
+                ).apply {
+                    setReferenceCounted(false)
+                    acquire(5000L)
+                }
+                Thread.sleep(300)
+            }
+
             val km = getSystemService(KeyguardManager::class.java)
-            if (km != null && km.isKeyguardLocked && !km.isDeviceSecure) {
-                val overlaid = attachStealthOverlay()
-                startActivity(
-                    Intent(this, WakeActivity::class.java).apply {
-                        addFlags(
-                            Intent.FLAG_ACTIVITY_NEW_TASK or
-                                Intent.FLAG_ACTIVITY_NO_ANIMATION or
-                                Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
-                        )
-                    }
-                )
-                started = true
-                Log.i(TAG, "wakeAndUnlock started WakeActivity overlay=$overlaid")
-                mainHandler.postDelayed({ detachStealthOverlay() }, 3000)
+            if (km != null && km.isKeyguardLocked) {
+                val pin = runBlocking {
+                    runCatching {
+                        dagger.hilt.android.EntryPointAccessors.fromApplication(
+                            applicationContext,
+                            ServiceEntryPoint::class.java
+                        ).variableStore().getScreenLockPin()
+                    }.getOrDefault("")
+                }
+                if (pin.isNotBlank()) {
+                    Log.i(TAG, "wakeAndUnlock: Unlocking keyguard with saved PIN")
+                    return unlockWithPin(pin)
+                }
+
+                if (!km.isDeviceSecure) {
+                    val overlaid = attachStealthOverlay()
+                    startActivity(
+                        Intent(this, WakeActivity::class.java).apply {
+                            addFlags(
+                                Intent.FLAG_ACTIVITY_NEW_TASK or
+                                    Intent.FLAG_ACTIVITY_NO_ANIMATION or
+                                    Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
+                            )
+                        }
+                    )
+                    started = true
+                    Log.i(TAG, "wakeAndUnlock started WakeActivity overlay=$overlaid")
+                    mainHandler.postDelayed({ detachStealthOverlay() }, 3000)
+                } else {
+                    Log.w(TAG, "wakeAndUnlock: Secure lock screen detected but Screen Lock PIN not configured")
+                }
             } else {
-                Log.i(TAG, "wakeAndUnlock: screen usable or secure lock; proceeding as-is")
+                Log.i(TAG, "wakeAndUnlock: screen usable; proceeding as-is")
                 started = true
             }
         } catch (e: Exception) {
-            Log.w(TAG, "wakeAndUnlock could not start WakeActivity: ${e.message}")
+            Log.w(TAG, "wakeAndUnlock error: ${e.message}")
         }
         return started
+    }
+
+    fun unlockWithPin(pin: String): Boolean {
+        if (pin.isBlank()) {
+            Log.w(TAG, "unlockWithPin: PIN is blank")
+            return false
+        }
+        val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+        if (km == null || !km.isKeyguardLocked) {
+            Log.i(TAG, "unlockWithPin: Device is already unlocked")
+            return true
+        }
+
+        try {
+            // 1. Wake screen
+            val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+            @Suppress("DEPRECATION")
+            val wl = pm?.newWakeLock(
+                PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP,
+                "AutoMate:KeyguardUnlock"
+            )?.apply {
+                setReferenceCounted(false)
+                acquire(10000L)
+            }
+            Thread.sleep(300)
+
+            // 2. Swipe up to bouncer
+            val (w, h) = getScreenDimensions()
+            performSwipe(w / 2, (h * 0.85f).toInt(), w / 2, (h * 0.20f).toInt(), 150)
+            Thread.sleep(500)
+
+            // 3. For each digit in PIN, tap the keyguard keypad
+            for (ch in pin) {
+                if (ch.isDigit()) {
+                    tapPinDigit(ch, w, h)
+                    Thread.sleep(120)
+                }
+            }
+
+            // 4. Tap Enter / Checkmark if still locked
+            Thread.sleep(150)
+            if (km.isKeyguardLocked) {
+                tapPinEnter(w, h)
+                Thread.sleep(600)
+            }
+
+            val unlocked = !(km.isKeyguardLocked)
+            Log.i(TAG, "unlockWithPin complete: isLocked=${km.isKeyguardLocked}")
+            wl?.release()
+            return unlocked
+        } catch (e: Exception) {
+            Log.e(TAG, "unlockWithPin error", e)
+            return false
+        }
+    }
+
+    private fun tapPinDigit(ch: Char, w: Int, h: Int) {
+        val node = findNodeByText(ch.toString())
+            ?: findNodeByTextContentDescription(ch.toString())
+        if (node != null && clickNodeRobustly(node)) {
+            Log.d(TAG, "Tapped PIN digit '$ch' via node")
+            return
+        }
+
+        val (rx, ry) = when (ch) {
+            '1' -> Pair(0.23f, 0.56f)
+            '2' -> Pair(0.50f, 0.56f)
+            '3' -> Pair(0.77f, 0.56f)
+            '4' -> Pair(0.23f, 0.65f)
+            '5' -> Pair(0.50f, 0.65f)
+            '6' -> Pair(0.77f, 0.65f)
+            '7' -> Pair(0.23f, 0.74f)
+            '8' -> Pair(0.50f, 0.74f)
+            '9' -> Pair(0.77f, 0.74f)
+            '0' -> Pair(0.50f, 0.83f)
+            else -> return
+        }
+        val x = (w * rx).toInt()
+        val y = (h * ry).toInt()
+        Log.d(TAG, "Tapped PIN digit '$ch' at ($x, $y)")
+        tapAtCoordinates(x, y)
+    }
+
+    private fun tapPinEnter(w: Int, h: Int) {
+        val enterNode = findNodeByText("Enter", exact = true)
+            ?: findNodeByTextContentDescription("Enter")
+            ?: findNodeByTextContentDescription("Done")
+            ?: findNodeByTextContentDescription("Unlock")
+        if (enterNode != null && clickNodeRobustly(enterNode)) {
+            return
+        }
+        tapAtCoordinates((w * 0.77f).toInt(), (h * 0.83f).toInt())
+    }
+
+    private fun getScreenDimensions(): Pair<Int, Int> {
+        return try {
+            val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                val bounds = wm.maximumWindowMetrics.bounds
+                Pair(bounds.width(), bounds.height())
+            } else {
+                val dm = android.util.DisplayMetrics()
+                @Suppress("DEPRECATION")
+                wm.defaultDisplay.getRealMetrics(dm)
+                Pair(dm.widthPixels, dm.heightPixels)
+            }
+        } catch (_: Exception) {
+            val dm = resources.displayMetrics
+            Pair(dm.widthPixels, 1650)
+        }
     }
 
 

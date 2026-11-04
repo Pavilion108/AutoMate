@@ -257,7 +257,7 @@ class NearbyMapActivity : ComponentActivity() {
 
             // The user moved away without arriving: the mini window is pointless now.
             // A map the user opened on purpose stays open.
-            if (!manualOpen && distance > CLOSE_DISTANCE_M) {
+            if (!manualOpen && distance > nearest.radiusMeters + CLOSE_DISTANCE_M) {
                 Log.i(TAG, "Moved away from '${nearest.name}' (${distance.toInt()}m) — closing mini map")
                 closeUp()
                 return
@@ -322,6 +322,6 @@ class NearbyMapActivity : ComponentActivity() {
         var isVisible: Boolean = false
             private set
         private const val TAG = "NearbyMap"
-        private const val CLOSE_DISTANCE_M = 2600f
+        private const val CLOSE_DISTANCE_M = 1500f
     }
 }

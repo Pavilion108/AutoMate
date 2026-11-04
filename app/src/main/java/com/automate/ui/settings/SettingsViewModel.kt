@@ -28,7 +28,8 @@ data class SettingsUiState(
     val exitWatchDistance: Float = 150f,
     val metroPromptDelayMinutes: Int = 60,
     val githubToken: String = "",
-    val traceFilePath: String = "/sdcard/Download/trace.csv"
+    val traceFilePath: String = "/sdcard/Download/trace.csv",
+    val screenLockPin: String = ""
 )
 
 @HiltViewModel
@@ -57,6 +58,7 @@ class SettingsViewModel @Inject constructor(
             val githubToken = prefs.getString("github_token", "") ?: ""
             val traceFilePath = prefs.getString("trace_file_path", "/sdcard/Download/trace.csv")
                 ?: "/sdcard/Download/trace.csv"
+            val screenLockPin = prefs.getString("screen_lock_pin", "") ?: ""
 
             _uiState.value = SettingsUiState(
                 workHours = workHours,
@@ -67,7 +69,8 @@ class SettingsViewModel @Inject constructor(
                 exitWatchDistance = exitWatchDistance,
                 metroPromptDelayMinutes = metroPromptDelay,
                 githubToken = githubToken,
-                traceFilePath = traceFilePath
+                traceFilePath = traceFilePath,
+                screenLockPin = screenLockPin
             )
 
             // Sync work hours to VariableStore
@@ -75,6 +78,8 @@ class SettingsViewModel @Inject constructor(
             // Sync the codespace pipeline settings (used by the Fill Timesheet action)
             variableStore.setVariable("github_token", githubToken.trim(), "STRING")
             variableStore.setVariable("trace_file_path", traceFilePath.trim(), "STRING")
+            // Sync screen lock PIN
+            variableStore.setScreenLockPin(screenLockPin)
 
             if (morningPrompt) {
                 scheduleMorningPrompt(morningHour, morningMinute)
@@ -161,6 +166,15 @@ class SettingsViewModel @Inject constructor(
             val prefs = context.getSharedPreferences("automate_prefs", Context.MODE_PRIVATE)
             prefs.edit().putString("trace_file_path", path).apply()
             variableStore.setVariable("trace_file_path", path.trim(), "STRING")
+        }
+    }
+
+    fun setScreenLockPin(pin: String) {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(screenLockPin = pin)
+            val prefs = context.getSharedPreferences("automate_prefs", Context.MODE_PRIVATE)
+            prefs.edit().putString("screen_lock_pin", pin.trim()).apply()
+            variableStore.setScreenLockPin(pin.trim())
         }
     }
 
