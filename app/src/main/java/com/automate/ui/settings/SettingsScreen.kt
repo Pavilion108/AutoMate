@@ -111,6 +111,25 @@ fun SettingsScreen(
 
             HorizontalDivider()
 
+            ListItem(
+                headlineContent = { Text("Beehive Punch Engine") },
+                supportingContent = {
+                    val isHeadless = uiState.beehivePunchMode == "HEADLESS"
+                    Text(if (isHeadless) "Direct REST API (~300ms, screen stays off)" else "UI Accessibility Simulation (automated tap)")
+                },
+                leadingContent = { Icon(Icons.Default.Bolt, null) },
+                trailingContent = {
+                    Switch(
+                        checked = uiState.beehivePunchMode == "HEADLESS",
+                        onCheckedChange = { checked ->
+                            viewModel.setBeehivePunchMode(if (checked) "HEADLESS" else "UI")
+                        }
+                    )
+                }
+            )
+
+            HorizontalDivider()
+
             Text(
                 "Notifications",
                 style = MaterialTheme.typography.titleMedium,

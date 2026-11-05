@@ -29,7 +29,8 @@ data class SettingsUiState(
     val metroPromptDelayMinutes: Int = 60,
     val githubToken: String = "",
     val traceFilePath: String = "/sdcard/Download/trace.csv",
-    val screenLockPin: String = ""
+    val screenLockPin: String = "",
+    val beehivePunchMode: String = "HEADLESS"
 )
 
 @HiltViewModel
@@ -59,6 +60,7 @@ class SettingsViewModel @Inject constructor(
             val traceFilePath = prefs.getString("trace_file_path", "/sdcard/Download/trace.csv")
                 ?: "/sdcard/Download/trace.csv"
             val screenLockPin = prefs.getString("screen_lock_pin", "") ?: ""
+            val beehivePunchMode = prefs.getString("beehive_punch_mode", "HEADLESS") ?: "HEADLESS"
 
             _uiState.value = SettingsUiState(
                 workHours = workHours,
@@ -70,7 +72,8 @@ class SettingsViewModel @Inject constructor(
                 metroPromptDelayMinutes = metroPromptDelay,
                 githubToken = githubToken,
                 traceFilePath = traceFilePath,
-                screenLockPin = screenLockPin
+                screenLockPin = screenLockPin,
+                beehivePunchMode = beehivePunchMode
             )
 
             // Sync work hours to VariableStore
@@ -80,6 +83,8 @@ class SettingsViewModel @Inject constructor(
             variableStore.setVariable("trace_file_path", traceFilePath.trim(), "STRING")
             // Sync screen lock PIN
             variableStore.setScreenLockPin(screenLockPin)
+            // Sync punch mode
+            variableStore.setBeehivePunchMode(beehivePunchMode)
 
             if (morningPrompt) {
                 scheduleMorningPrompt(morningHour, morningMinute)
@@ -175,6 +180,15 @@ class SettingsViewModel @Inject constructor(
             val prefs = context.getSharedPreferences("automate_prefs", Context.MODE_PRIVATE)
             prefs.edit().putString("screen_lock_pin", pin.trim()).apply()
             variableStore.setScreenLockPin(pin.trim())
+        }
+    }
+
+    fun setBeehivePunchMode(mode: String) {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(beehivePunchMode = mode)
+            val prefs = context.getSharedPreferences("automate_prefs", Context.MODE_PRIVATE)
+            prefs.edit().putString("beehive_punch_mode", mode.trim()).apply()
+            variableStore.setBeehivePunchMode(mode.trim())
         }
     }
 

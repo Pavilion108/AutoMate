@@ -30,6 +30,7 @@ class TaskRunner @Inject constructor(
     private val variableStore: VariableStore,
     private val triggerManagerProvider: dagger.Lazy<TriggerManager>,
     private val metroTicketFlow: com.automate.profiles.metro.MetroTicketFlow,
+    private val beehiveMobileClient: com.automate.network.BeehiveMobileClient,
     private val speaker: com.automate.voice.BriefingSpeaker
 ) {
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
@@ -544,43 +545,17 @@ class TaskRunner @Inject constructor(
     // === Shared: Launch Beehive and wait for it ===
 
     private suspend fun launchBeehiveAndDetect(service: AutoMateAccessibilityService): Boolean {
-        // Clean slate. "am force-stop" via Runtime.exec() needs shell privileges and
-        // silently no-ops for a normal app UID, so use the supported API instead.
-        try {
-            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
-            am.killBackgroundProcesses(BEEHIVE_PACKAGE)
-            delay(500)
-        } catch (e: Exception) {
-            Log.w(TAG, "killBackgroundProcesses failed: ${e.message}")
-        }
-
-        // A geofence almost always fires with the phone in a pocket, so wake it and get
-        // past the keyguard first. Without this every read below returns the lock screen
-        // and the flow fails no matter how correct the rest of it is.
+        // Fast warm switch: avoid killing the process so NativeScript stays warm in memory
         if (service.needsWakeOrUnlock()) {
             Log.i(TAG, "Screen is off or locked — waking and clearing keyguard")
             service.wakeAndUnlock()
-            // Give the keyguard animation time to finish; reading during the transition
-            // returns the lock screen and looks like a launch failure.
-            delay(3000)
+            delay(1500)
         }
 
-        // Launch through the accessibility service, which attaches a transient overlay
-        // window so Android's background-activity-start check passes. No
-        // performGlobalHome() here: going home first is what guaranteed we were in the
-        // background when the launch was rejected.
-        //
-        // A full-screen intent was tried as a fallback and must not come back: on an
-        // unlocked screen Android only raises it as a heads-up notification, and on this
-        // MIUI build it left the notification shade stuck open and unusable.
         val dispatched = launchApp(BEEHIVE_PACKAGE, BEEHIVE_ACTIVITY, service)
         var launched = dispatched
         if (dispatched) {
-            // Beehive is a NativeScript app; on a cold process start it can take 15-20s to
-            // draw its first frame, so the wait has to be generous or every launch looks
-            // like a failure. The overlay is held until the switch has settled rather than
-            // dropped on a timer, which raced the transition and wedged SystemUI.
-            launched = waitForForeground(BEEHIVE_PACKAGE, 35_000)
+            launched = waitForForeground(BEEHIVE_PACKAGE, 25_000)
             service.releaseStealthOverlayWhenSettled(BEEHIVE_PACKAGE)
             if (!launched) Log.w(TAG, "Launch dispatched but $BEEHIVE_PACKAGE never took focus")
         }
@@ -592,32 +567,27 @@ class TaskRunner @Inject constructor(
         }
         Log.i(TAG, "Launched Beehive")
 
-        delay(2000)
+        delay(200)
 
-        for (i in 1..15) {
+        for (i in 1..25) {
             val screenText = service.getScreenTextFor(BEEHIVE_PACKAGE)
             val inBeehive = service.isPackageLive(BEEHIVE_PACKAGE)
-            Log.i(TAG, "Beehive detect poll $i (pkg=$inBeehive): ${screenText.take(160)}")
-
             val isBeehiveVisible = inBeehive && BEEHIVE_INDICATORS.any { indicator ->
                 screenText.contains(indicator, ignoreCase = true)
             }
             if (isBeehiveVisible) {
-                Log.i(TAG, "Beehive detected on screen after $i polls")
+                Log.i(TAG, "Beehive detected on screen after $i polls (${i * 150}ms)")
                 return true
             }
 
-            // On a cold start Beehive puts up Android runtime permission dialogs, which
-            // take the foreground away from it. Grant them so the app can finish loading
-            // instead of timing out on a screen that is not Beehive.
             if (dismissPermissionDialogs(service)) {
                 Log.i(TAG, "Handled a permission dialog blocking Beehive")
                 continue
             }
-            delay(1000)
+            delay(150)
         }
 
-        Log.w(TAG, "Beehive not detected after 15 polls")
+        Log.w(TAG, "Beehive not detected after 25 polls")
         return false
     }
 
@@ -787,13 +757,13 @@ class TaskRunner @Inject constructor(
      * zero-sized rectangle and is rejected as not actionable.
      */
     private suspend fun settleDashboard(service: AutoMateAccessibilityService) {
-        repeat(10) {
+        repeat(20) {
             val node = findAttendanceNode(service, "IN") ?: findAttendanceNode(service, "OUT")
             if (node != null) {
                 Log.i(TAG, "Dashboard laid out")
                 return
             }
-            delay(1000)
+            delay(150)
         }
         Log.w(TAG, "Dashboard did not expose an actionable attendance button in time")
     }
@@ -1389,11 +1359,28 @@ class TaskRunner @Inject constructor(
     }
 
     private suspend fun executeTimeInFlow(accountId: Long) {
+        val mode = variableStore.getBeehivePunchMode()
+        if (mode == "HEADLESS" && !isDryRun()) {
+            val location = triggerManagerProvider.get().getLastKnownLocation()
+            if (location != null) {
+                Log.i(TAG, "Attempting HEADLESS Time-In punch at ${location.first}, ${location.second}")
+                val punchResult = beehiveMobileClient.punchTimeIn(location.first, location.second)
+                if (punchResult is com.automate.network.BeehiveMobileClient.PunchResult.Success) {
+                    recordSuccessfulTimeIn("Headless API")
+                    return
+                } else if (punchResult is com.automate.network.BeehiveMobileClient.PunchResult.Failure) {
+                    Log.w(TAG, "Headless Time-In punch failed (${punchResult.error}) — falling back to UI automation")
+                }
+            } else {
+                Log.w(TAG, "No GPS fix for headless Time-In — falling back to UI automation")
+            }
+        }
+
         val service = AutoMateAccessibilityService.instance
         if (service != null && service.needsWakeOrUnlock()) {
             Log.i(TAG, "Screen is off or locked — waking and clearing keyguard for time-in")
             service.wakeAndUnlock()
-            delay(2500)
+            delay(1500)
         }
         // Automation depends on the phone staying awake and unlocked for the whole flow.
         // WRITE_SETTINGS is now granted, so raise the screen-off timeout and put it back
@@ -1404,6 +1391,40 @@ class TaskRunner @Inject constructor(
         } finally {
             restoreScreenAwake()
         }
+    }
+
+    private suspend fun recordSuccessfulTimeIn(source: String) {
+        Log.i(TAG, "Time-in successful via $source!")
+        variableStore.setTimedInToday(true)
+        variableStore.setVariable(
+            "time_in_epoch_ms",
+            System.currentTimeMillis().toString(),
+            "LONG"
+        )
+
+        val location = triggerManagerProvider.get().getLastKnownLocation()
+        if (location != null) {
+            variableStore.setTimeInLocation(location.first, location.second)
+        }
+
+        scheduleTimeOutPrompts()
+
+        runCatching {
+            triggerManagerProvider.get().stopLocationTracking()
+            triggerManagerProvider.get().disableGeofences()
+            KeepAliveService.stop(context)
+            Log.i(TAG, "Monitoring paused after time-in (idle until the leave check)")
+        }.onFailure { Log.w(TAG, "Could not pause monitoring", it) }
+
+        showStatusNotification(
+            "Time-In Recorded",
+            "Leave check at ${leaveCheckClockTime()}."
+        )
+        speaker.speak("Time in recorded successfully. Have a productive day!")
+        actionExecutor.executeAction(Action(
+            type = ActionType.GLOBAL_ACTION,
+            globalActionType = "home"
+        ))
     }
 
     private suspend fun runTimeInFlowAttempts(accountId: Long) {
@@ -1445,14 +1466,10 @@ class TaskRunner @Inject constructor(
             // the login classification, otherwise the app is stuck behind a dialog.
             dismissBlockingDialogs(service)
 
-            // Sign in only when genuinely on the login screen. On a cold start Beehive
-            // renders the employee-id field ("E0099") well before the SIGN IN button, so
-            // classify only once the page has settled: misreading a still-loading login
-            // page as "already signed in" skips authentication and lands on a screen
-            // without any TIME IN node.
-            for (i in 1..8) {
+            // Fast reactive login classification: check every 150ms instead of 1500ms
+            for (i in 1..20) {
                 if (isLoginScreen(service) || isDashboardVisible(service)) break
-                delay(1500)
+                delay(150)
             }
             if (isLoginScreen(service)) {
                 if (!clickSignIn(service)) {
@@ -1551,43 +1568,7 @@ class TaskRunner @Inject constructor(
             }
 
             if (outcome == PunchWatch.SUCCESS) {
-                Log.i(TAG, "Time-in successful!")
-                variableStore.setTimedInToday(true)
-                variableStore.setVariable(
-                    "time_in_epoch_ms",
-                    System.currentTimeMillis().toString(),
-                    "LONG"
-                )
-
-                // The leave question is NOT asked now. Exit monitoring stays off until
-                // the user answers "About to leave?" at the time-in + work-hours mark
-                // (default 6h); answering yes enables the location-based time-out.
-                val location = triggerManagerProvider.get().getLastKnownLocation()
-                if (location != null) {
-                    variableStore.setTimeInLocation(location.first, location.second)
-                }
-
-                scheduleTimeOutPrompts()
-
-                // Efficiency: the punch is in. Nothing location-related is needed until
-                // the leave question — the GPS feed, the geofences, the wake lock and the
-                // persistent "Monitoring" notification all stop here and come back only
-                // when the user answers "About to leave?".
-                runCatching {
-                    triggerManagerProvider.get().stopLocationTracking()
-                    triggerManagerProvider.get().disableGeofences()
-                    KeepAliveService.stop(context)
-                    Log.i(TAG, "Monitoring paused after time-in (idle until the leave check)")
-                }.onFailure { Log.w(TAG, "Could not pause monitoring", it) }
-
-                showStatusNotification(
-                    "Time-In Recorded",
-                    "Leave check at ${leaveCheckClockTime()}."
-                )
-                actionExecutor.executeAction(Action(
-                    type = ActionType.GLOBAL_ACTION,
-                    globalActionType = "home"
-                ))
+                recordSuccessfulTimeIn("UI Automation")
                 return
             } else if (outcome == PunchWatch.OUT_OF_RANGE) {
                 Log.w(TAG, "Still out of range after $gpsRetries GPS retries")
@@ -1990,6 +1971,26 @@ class TaskRunner @Inject constructor(
             Log.i(TAG, "Performing time-out")
             variableStore.setExitWatch(false)
 
+            val mode = variableStore.getBeehivePunchMode()
+            if (mode == "HEADLESS" && !isDryRun()) {
+                val location = triggerManagerProvider.get().getLastKnownLocation()
+                if (location != null) {
+                    Log.i(TAG, "Attempting HEADLESS Time-Out punch at ${location.first}, ${location.second}")
+                    val punchResult = beehiveMobileClient.punchTimeOut(location.first, location.second)
+                    if (punchResult is com.automate.network.BeehiveMobileClient.PunchResult.Success) {
+                        Log.i(TAG, "Headless Time-Out punch succeeded in milliseconds!")
+                        disarmForToday("time-out recorded")
+                        showStatusNotification("Time-Out Recorded", "Have a good evening! AutoMate is off for today.")
+                        speaker.speak("Time out recorded successfully. Have a good evening!")
+                        return@launch
+                    } else if (punchResult is com.automate.network.BeehiveMobileClient.PunchResult.Failure) {
+                        Log.w(TAG, "Headless Time-Out punch failed (${punchResult.error}) — falling back to UI automation")
+                    }
+                } else {
+                    Log.w(TAG, "No GPS fix for headless Time-Out — falling back to UI automation")
+                }
+            }
+
             val context = context
             if (!AutoMateAccessibilityService.isEnabled(context)) {
                 showStatusNotification("Error", "Accessibility service not enabled. Open Settings > Accessibility > AutoMate.")
@@ -2220,7 +2221,7 @@ class TaskRunner @Inject constructor(
         (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(id)
     }
 
-    private fun showStatusNotification(title: String, text: String) {
+    fun showStatusNotification(title: String, text: String) {
         val intent = Intent(context, MainActivity::class.java)
         val pendingIntent = PendingIntent.getActivity(
             context, 0, intent,

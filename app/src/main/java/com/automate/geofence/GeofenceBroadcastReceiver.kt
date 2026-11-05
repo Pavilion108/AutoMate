@@ -22,6 +22,7 @@ class GeofenceBroadcastReceiver : BroadcastReceiver() {
     @Inject lateinit var taskRunner: TaskRunner
     @Inject lateinit var variableStore: VariableStore
     @Inject lateinit var triggerManager: TriggerManager
+    @Inject lateinit var beehiveMobileClient: com.automate.network.BeehiveMobileClient
 
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
@@ -171,6 +172,33 @@ class GeofenceBroadcastReceiver : BroadcastReceiver() {
             "START_METRO_TICKET" -> {
                 Log.i(TAG, "Test mode: starting metro ticket booking flow")
                 taskRunner.startMetroTicketFlow()
+            }
+
+            // Headless Beehive attendance tests
+            "CHECK_BEEHIVE_STATUS" -> {
+                Log.i(TAG, "Test: Checking Beehive live status")
+                scope.launch {
+                    val status = beehiveMobileClient.getAttendanceStatus()
+                    if (status != null) {
+                        Log.i(TAG, "Live Beehive status: inTime='${status.inTime}', outTime='${status.outTime}', isInTime=${status.isInTime}, isOutTime=${status.isOutTime}")
+                        taskRunner.showStatusNotification(
+                            "Beehive Live Status",
+                            "In: ${status.inTime.ifEmpty { "None" }}, Out: ${status.outTime.ifEmpty { "None" }} (${status.inTimeStatus})"
+                        )
+                    } else {
+                        Log.w(TAG, "Could not fetch Beehive live status")
+                    }
+                }
+            }
+
+            "HEADLESS_TIME_IN" -> {
+                Log.i(TAG, "Test mode: triggering time-in flow (headless primary)")
+                scope.launch { taskRunner.startTimeInFlow() }
+            }
+
+            "HEADLESS_TIME_OUT" -> {
+                Log.i(TAG, "Test mode: triggering time-out flow (headless primary)")
+                scope.launch { taskRunner.performTimeOut() }
             }
 
             // Manual test: send time-out prompt

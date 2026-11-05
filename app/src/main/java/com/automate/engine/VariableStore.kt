@@ -144,6 +144,10 @@ class VariableStore @Inject constructor(
     suspend fun getScreenLockPin(): String = getStringVariable("screen_lock_pin")
     suspend fun setScreenLockPin(pin: String) = setVariable("screen_lock_pin", pin.trim(), "STRING")
 
+    // Predefined variables for Beehive Punch Mode
+    suspend fun getBeehivePunchMode(): String = getStringVariable("beehive_punch_mode").ifEmpty { "HEADLESS" }
+    suspend fun setBeehivePunchMode(mode: String) = setVariable("beehive_punch_mode", mode.trim(), "STRING")
+
     companion object {
         private const val TAG = "VariableStore"
     }
