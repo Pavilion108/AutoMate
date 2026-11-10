@@ -7,6 +7,7 @@ import android.content.Intent
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.automate.AutoMateApp
+import com.automate.engine.MorningPromptScheduler
 import com.automate.engine.VariableStore
 import com.automate.geofence.GeofenceBroadcastReceiver
 import dagger.hilt.android.EntryPointAccessors
@@ -87,7 +88,7 @@ class SettingsViewModel @Inject constructor(
             variableStore.setBeehivePunchMode(beehivePunchMode)
 
             if (morningPrompt) {
-                scheduleMorningPrompt(morningHour, morningMinute)
+                MorningPromptScheduler.schedule(context, morningHour, morningMinute)
             }
         }
     }
@@ -112,8 +113,8 @@ class SettingsViewModel @Inject constructor(
 
             // Reschedule alarm with new time
             if (_uiState.value.morningPromptEnabled) {
-                cancelMorningPrompt()
-                scheduleMorningPrompt(hour, minute)
+                MorningPromptScheduler.cancel(context)
+                MorningPromptScheduler.schedule(context, hour, minute)
             }
         }
     }
@@ -201,46 +202,11 @@ class SettingsViewModel @Inject constructor(
             prefs.edit().putBoolean("morning_prompt_enabled", newState).apply()
 
             if (newState) {
-                scheduleMorningPrompt(_uiState.value.morningHour, _uiState.value.morningMinute)
+                MorningPromptScheduler.schedule(context, _uiState.value.morningHour, _uiState.value.morningMinute)
             } else {
-                cancelMorningPrompt()
+                MorningPromptScheduler.cancel(context)
             }
         }
-    }
-
-    private fun scheduleMorningPrompt(hour: Int, minute: Int) {
-        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        val intent = Intent(context, GeofenceBroadcastReceiver::class.java).apply {
-            action = "MORNING_PROMPT"
-        }
-        val pendingIntent = PendingIntent.getBroadcast(
-            context, 8888, intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        val calendar = Calendar.getInstance().apply {
-            set(Calendar.HOUR_OF_DAY, hour)
-            set(Calendar.MINUTE, minute)
-            set(Calendar.SECOND, 0)
-
-            // Skip weekends
-            val dayOfWeek = get(Calendar.DAY_OF_WEEK)
-            if (dayOfWeek == Calendar.SATURDAY || dayOfWeek == Calendar.SUNDAY) {
-                add(Calendar.DAY_OF_YEAR, if (dayOfWeek == Calendar.SATURDAY) 2 else 1)
-            } else if (timeInMillis <= System.currentTimeMillis()) {
-                add(Calendar.DAY_OF_YEAR, 1)
-                val nextDay = get(Calendar.DAY_OF_WEEK)
-                if (nextDay == Calendar.SATURDAY) add(Calendar.DAY_OF_YEAR, 2)
-                else if (nextDay == Calendar.SUNDAY) add(Calendar.DAY_OF_YEAR, 1)
-            }
-        }
-
-        alarmManager.setRepeating(
-            AlarmManager.RTC_WAKEUP,
-            calendar.timeInMillis,
-            AlarmManager.INTERVAL_DAY,
-            pendingIntent
-        )
     }
 
     private fun safeGetFloat(prefs: android.content.SharedPreferences, key: String, default: Float): Float {
@@ -251,17 +217,5 @@ class SettingsViewModel @Inject constructor(
             prefs.edit().putFloat(key, intVal.toFloat()).apply()
             intVal.toFloat()
         }
-    }
-
-    private fun cancelMorningPrompt() {
-        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        val intent = Intent(context, GeofenceBroadcastReceiver::class.java).apply {
-            action = "MORNING_PROMPT"
-        }
-        val pendingIntent = PendingIntent.getBroadcast(
-            context, 8888, intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        alarmManager.cancel(pendingIntent)
     }
 }

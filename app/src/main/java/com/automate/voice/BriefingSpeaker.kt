@@ -1,6 +1,10 @@
 package com.automate.voice
 
 import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.os.Build
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
 import android.speech.tts.Voice
@@ -147,7 +151,7 @@ class BriefingSpeaker @Inject constructor(
 
         // No cached pick: calibrate in the background, deep fallback until it finishes.
         if (!usingSherpa) engine.setLanguage(Locale.US)
-        engine.setSpeechRate(if (usingSherpa) 0.92f else 0.88f)
+        engine.setSpeechRate(getSpeechRate())
         engine.setPitch(if (usingSherpa) 1.0f else 0.72f)
         if (!calibrating) calibrateAsync(voices)
     }
@@ -158,7 +162,7 @@ class BriefingSpeaker @Inject constructor(
             engine.voice = voice
             // Neural voices keep their natural timbre; shifting pitch would add artifacts.
             // Google TTS gets a small nudge; the neural engine stays untouched.
-            engine.setSpeechRate(if (usingSherpa) 0.92f else 0.88f)
+            engine.setSpeechRate(getSpeechRate())
             engine.setPitch(if (usingSherpa) 1.0f else if (f0 in MALE_MIN_HZ..MALE_MAX_HZ) 0.97f else 0.80f)
             selected = voice
             selectedF0 = f0
@@ -506,7 +510,21 @@ class BriefingSpeaker @Inject constructor(
             return
         }
         try {
-            Log.i(tag, "Speaking with ${selected?.name ?: "default"} (${"%.1f".format(selectedF0)}Hz)")
+            val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            val audioAttributes = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                .build()
+            tts?.setAudioAttributes(audioAttributes)
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && audioManager != null) {
+                val focusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                    .setAudioAttributes(audioAttributes)
+                    .build()
+                audioManager.requestAudioFocus(focusRequest)
+            }
+
+            Log.i(tag, "Speaking with ${selected?.name ?: "default"} (${"%.1f".format(selectedF0)}Hz) at rate=${getSpeechRate()}")
             tts?.speak(
                 text,
                 TextToSpeech.QUEUE_FLUSH,
@@ -518,6 +536,15 @@ class BriefingSpeaker @Inject constructor(
         } catch (t: Throwable) {
             Log.w(tag, "Speak failed", t)
         }
+    }
+
+    fun getSpeechRate(): Float = prefs.getFloat(KEY_SPEECH_RATE, 1.0f)
+
+    fun setSpeechRate(rate: Float) {
+        val clamped = rate.coerceIn(0.7f, 1.5f)
+        prefs.edit().putFloat(KEY_SPEECH_RATE, clamped).apply()
+        tts?.setSpeechRate(clamped)
+        Log.i(tag, "Speech rate updated to $clamped")
     }
 
     fun stop() {
@@ -541,6 +568,7 @@ class BriefingSpeaker @Inject constructor(
 
         private const val KEY_VOICE = "male_voice_name"
         private const val KEY_F0 = "male_voice_f0"
+        private const val KEY_SPEECH_RATE = "speech_rate"
         private const val MAX_INIT_ATTEMPTS = 5
 
         /** Human male speaking F0 is ~85-155 Hz; a little headroom either side. */

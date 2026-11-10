@@ -32,6 +32,7 @@ class AutoMateApp : Application() {
         AccessibilityJobService.schedule(this)
         restoreLocationAutomation()
         syncPipelinePrefs()
+        com.automate.engine.MorningPromptScheduler.scheduleNext(this)
     }
 
     /**

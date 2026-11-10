@@ -89,14 +89,25 @@ fun DashboardScreen(
             }
 
             item {
-                // One-tap on/off for the whole day. Off means the app keeps no
-                // geofences, no GPS and no foreground service.
-                FullWidthActionButton(
-                    icon = if (uiState.isArmed) Icons.Default.Stop else Icons.Default.PlayArrow,
-                    label = if (uiState.isArmed) "Not going today" else "Going to office",
-                    isArmed = uiState.isArmed,
-                    onClick = { viewModel.setArmedForToday(!uiState.isArmed) }
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    FullWidthActionButton(
+                        modifier = Modifier.weight(1f),
+                        icon = if (uiState.isArmed && !uiState.isWorkFromHome) Icons.Default.Stop else Icons.Default.Business,
+                        label = if (uiState.isArmed && !uiState.isWorkFromHome) "Not going" else "Office",
+                        isArmed = uiState.isArmed && !uiState.isWorkFromHome,
+                        onClick = { viewModel.setArmedForToday(!uiState.isArmed) }
+                    )
+                    FullWidthActionButton(
+                        modifier = Modifier.weight(1f),
+                        icon = if (uiState.isWorkFromHome) Icons.Default.CheckCircle else Icons.Default.Home,
+                        label = if (uiState.isWorkFromHome) "WFH Active" else "Work From Home",
+                        isArmed = uiState.isWorkFromHome,
+                        onClick = { viewModel.startWorkFromHome() }
+                    )
+                }
             }
 
             item {
@@ -413,6 +424,7 @@ fun StatusRow(
 
 @Composable
 fun FullWidthActionButton(
+    modifier: Modifier = Modifier,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
     isArmed: Boolean,
@@ -420,7 +432,7 @@ fun FullWidthActionButton(
 ) {
     Button(
         onClick = onClick,
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .height(56.dp),
         shape = RoundedCornerShape(14.dp),

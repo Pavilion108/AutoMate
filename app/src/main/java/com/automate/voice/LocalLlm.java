@@ -43,6 +43,7 @@ public class LocalLlm {
                     + "- Numbers over prose. State the action, not the plan.\n"
                     + "- Errors: what failed, then the fix.\n"
                     + "- arm_for_today / disarm_for_today turn location check-in on or off for today.\n"
+                    + "- work_from_home marks Time-In for working from home and schedules automatic Time-Out.\n"
                     + "- record_manual_time_in is only when the user says they already clocked in.\n"
                     + "- time_out is for leaving the office. refresh_location re-checks GPS.\n"
                     + "- Use get_status to see armed/timed_in/last_location/saved_geofences.\n"

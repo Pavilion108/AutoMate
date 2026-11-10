@@ -54,6 +54,11 @@ class StatusBridge @Inject constructor(
         return mapOf("ok" to true, "state" to "timed_in_manual")
     }
 
+    suspend fun workFromHome(): Map<String, Any> {
+        taskRunner.handleMorningResponse(com.automate.engine.TaskRunner.MorningChoice.WFH)
+        return mapOf("ok" to true, "state" to "work_from_home")
+    }
+
     suspend fun timeOut(): Map<String, Any> {
         taskRunner.performTimeOut()
         return mapOf("ok" to true, "state" to "timing_out")

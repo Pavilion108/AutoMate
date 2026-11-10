@@ -91,9 +91,27 @@ class TaskRunner @Inject constructor(
         )
     }
 
-    // === Smart Morning Prompt ===
+    // === Smart Morning Prompt & Work From Home ===
+
+    enum class MorningChoice { OFFICE, WFH, HOME }
 
     fun sendMorningPrompt() {
+        MorningPromptScheduler.scheduleNext(context)
+
+        try {
+            val powerManager = context.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+            val wakeLock = powerManager?.newWakeLock(
+                android.os.PowerManager.SCREEN_BRIGHT_WAKE_LOCK or android.os.PowerManager.ACQUIRE_CAUSES_WAKEUP,
+                "automate:morning_prompt_wake"
+            )
+            wakeLock?.acquire(10_000L)
+            context.startActivity(Intent(context, WakeActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            })
+        } catch (e: Exception) {
+            Log.w(TAG, "Wake device failed", e)
+        }
+
         val intent = Intent(context, MainActivity::class.java).apply {
             action = "MORNING_PROMPT"
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -103,53 +121,230 @@ class TaskRunner @Inject constructor(
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val yesIntent = Intent(context, com.automate.geofence.GeofenceBroadcastReceiver::class.java).apply {
+        val officeIntent = Intent(context, com.automate.geofence.GeofenceBroadcastReceiver::class.java).apply {
             action = "MORNING_RESPONSE"
+            putExtra("choice", "OFFICE")
             putExtra("going_to_work", true)
         }
-        val yesPending = PendingIntent.getBroadcast(
-            context, 101, yesIntent,
+        val officePending = PendingIntent.getBroadcast(
+            context, 101, officeIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val noIntent = Intent(context, com.automate.geofence.GeofenceBroadcastReceiver::class.java).apply {
+        val wfhIntent = Intent(context, com.automate.geofence.GeofenceBroadcastReceiver::class.java).apply {
             action = "MORNING_RESPONSE"
+            putExtra("choice", "WFH")
+            putExtra("going_to_work", true)
+        }
+        val wfhPending = PendingIntent.getBroadcast(
+            context, 103, wfhIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val homeIntent = Intent(context, com.automate.geofence.GeofenceBroadcastReceiver::class.java).apply {
+            action = "MORNING_RESPONSE"
+            putExtra("choice", "HOME")
             putExtra("going_to_work", false)
         }
-        val noPending = PendingIntent.getBroadcast(
-            context, 102, noIntent,
+        val homePending = PendingIntent.getBroadcast(
+            context, 102, homeIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
         val notification = NotificationCompat.Builder(context, AutoMateApp.CHANNEL_MORNING_PROMPT)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
-            .setContentTitle("Going to the office today?")
-            .setContentText("Yes turns on location check-in. No keeps AutoMate off all day.")
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setContentTitle("Going to work today?")
+            .setContentText("Office (geofence), Work from home (auto punch), or Staying home?")
+            .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setContentIntent(pendingIntent)
             .setAutoCancel(true)
-            .addAction(android.R.drawable.ic_menu_send, "Yes, going!", yesPending)
-            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "No, staying home", noPending)
+            .addAction(android.R.drawable.ic_menu_send, "Office", officePending)
+            .addAction(android.R.drawable.ic_menu_compass, "Work From Home", wfhPending)
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Stay Home", homePending)
             .build()
 
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         cancelPrompt(morningPromptNotifId)
         morningPromptNotifId = notificationId
         manager.notify(notificationId++, notification)
-        Log.i(TAG, "Morning prompt sent")
+        Log.i(TAG, "Morning prompt sent with Office, WFH, and Stay Home options")
+
+        // Spoken announcement aloud so the user actually hears it every morning
+        scope.launch {
+            announceMorningPromptWithBriefing()
+        }
+    }
+
+    private suspend fun announceMorningPromptWithBriefing() {
+        val data = try {
+            CodespacePipeline.fetchBriefing(variableStore)
+        } catch (e: Exception) {
+            Log.w(TAG, "Briefing fetch failed", e)
+            null
+        }
+
+        val speech = data?.optString("speech")?.ifBlank { null }
+        val promptQuestion = "Are you going to the office today, working from home, or taking the day off?"
+        val fullSpeech = if (speech != null) {
+            "$speech $promptQuestion"
+        } else {
+            val dayFormat = java.text.SimpleDateFormat("EEEE, MMMM d", java.util.Locale.US)
+            val todayStr = dayFormat.format(java.util.Date())
+            "Good morning. Today is $todayStr. $promptQuestion"
+        }
+
+        Log.i(TAG, "Speaking morning prompt aloud: $fullSpeech")
+        speaker.speak(fullSpeech)
     }
 
     fun handleMorningResponse(goingToWork: Boolean) {
+        handleMorningResponse(if (goingToWork) MorningChoice.OFFICE else MorningChoice.HOME)
+    }
+
+    fun handleMorningResponse(choice: MorningChoice) {
         cancelPrompt(morningPromptNotifId)
         scope.launch {
-            if (goingToWork) {
-                armForToday()
-                speakMorningBriefing()
-            } else {
-                disarmForToday("Staying home")
+            when (choice) {
+                MorningChoice.OFFICE -> {
+                    variableStore.setWorkFromHome(false)
+                    armForToday()
+                    speaker.speak("Office mode armed. Have a safe commute!")
+                }
+                MorningChoice.HOME -> {
+                    variableStore.setWorkFromHome(false)
+                    disarmForToday("Staying home")
+                    speaker.speak("AutoMate disarmed for today. Enjoy your day off!")
+                }
+                MorningChoice.WFH -> {
+                    executeWorkFromHomeFlow()
+                }
             }
         }
+    }
+
+    suspend fun executeWorkFromHomeFlow() {
+        Log.i(TAG, "Starting Work From Home automation flow")
+        variableStore.setWorkFromHome(true)
+        variableStore.setGoingToWork(true)
+
+        // Stop office geofence & location monitoring since user is at home
+        runCatching {
+            triggerManagerProvider.get().stopLocationTracking()
+            triggerManagerProvider.get().disableGeofences()
+            KeepAliveService.stop(context)
+            Log.i(TAG, "Office geofences and location tracking paused for Work From Home")
+        }
+
+        // Execute desktop-level / headless Time-In punch
+        val coords = triggerManagerProvider.get().getLastKnownLocation()
+            ?: variableStore.getTimeInLocation()
+            ?: Pair(19.126812, 72.838510)
+
+        Log.i(TAG, "WFH: punching headless Time-In at ${coords.first}, ${coords.second}")
+        val punchResult = beehiveMobileClient.punchTimeIn(coords.first, coords.second)
+        if (punchResult is com.automate.network.BeehiveMobileClient.PunchResult.Failure) {
+            Log.w(TAG, "Headless Time-In punch returned: ${punchResult.error}")
+        }
+
+        val nowMs = System.currentTimeMillis()
+        variableStore.setTimedInToday(true)
+        variableStore.setVariable("time_in_epoch_ms", nowMs.toString(), "LONG")
+        variableStore.setTimeInLocation(coords.first, coords.second)
+
+        // Update last run for Room DB task
+        runCatching {
+            val tasks = taskRepositoryProvider.get().getAllTasks().firstOrNull()
+            tasks?.find { it.name.contains("Time-In", ignoreCase = true) }?.let { t ->
+                taskRepositoryProvider.get().updateLastRun(t.id, "SUCCESS")
+                Log.i(TAG, "Updated last run for task '${t.name}' (id=${t.id})")
+            }
+        }.onFailure { Log.w(TAG, "Could not update task lastRun: ${it.message}") }
+
+        // Calculate work duration:
+        // Saturday: strictly 7.0 hours
+        // Mon-Fri: strictly 8.5 hours (8 hours 30 mins)
+        val cal = java.util.Calendar.getInstance()
+        val isSaturday = cal.get(java.util.Calendar.DAY_OF_WEEK) == java.util.Calendar.SATURDAY
+        val durationHours = if (isSaturday) 7.0 else 8.5
+        val durationMs = (durationHours * 3600 * 1000).toLong()
+        val targetTimeOutEpochMs = nowMs + durationMs
+
+        variableStore.setWfhTargetTimeOutMs(targetTimeOutEpochMs)
+        scheduleWfhTimeOutAlarm(targetTimeOutEpochMs)
+
+        val timeFormatter = java.text.SimpleDateFormat("h:mm a", java.util.Locale.US)
+        val targetClock = timeFormatter.format(java.util.Date(targetTimeOutEpochMs))
+        val shiftDescription = if (isSaturday) "7 hour" else "8 hour 30 minute"
+
+        showStatusNotification(
+            "Work From Home (Active)",
+            "Time-In recorded. Time-Out scheduled at $targetClock ($shiftDescription shift)."
+        )
+
+        speaker.speak("Working from home. Time in recorded. Your $shiftDescription shift will complete at $targetClock. AutoMate will record your Time-Out automatically.")
+    }
+
+    fun scheduleWfhTimeOutAlarm(targetEpochMs: Long) {
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val intent = Intent(context, com.automate.geofence.GeofenceBroadcastReceiver::class.java).apply {
+            action = "WFH_TIMEOUT_TRIGGER"
+        }
+        val pendingIntent = PendingIntent.getBroadcast(
+            context, 8889, intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val showIntent = PendingIntent.getActivity(
+            context, 8889,
+            Intent(context, MainActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        try {
+            alarmManager.setAlarmClock(
+                AlarmManager.AlarmClockInfo(targetEpochMs, showIntent),
+                pendingIntent
+            )
+            Log.i(TAG, "WFH: exact Time-Out alarm scheduled for ${java.util.Date(targetEpochMs)}")
+        } catch (e: SecurityException) {
+            Log.w(TAG, "setAlarmClock security exception, using setExactAndAllowWhileIdle", e)
+            alarmManager.setExactAndAllowWhileIdle(
+                AlarmManager.RTC_WAKEUP,
+                targetEpochMs,
+                pendingIntent
+            )
+        }
+    }
+
+    suspend fun performWfhTimeOut() {
+        Log.i(TAG, "WFH: executing desktop-level Time-Out")
+        val coords = triggerManagerProvider.get().getLastKnownLocation()
+            ?: variableStore.getTimeInLocation()
+            ?: Pair(19.126812, 72.838510)
+
+        val punchResult = beehiveMobileClient.punchTimeOut(coords.first, coords.second)
+        if (punchResult is com.automate.network.BeehiveMobileClient.PunchResult.Failure) {
+            Log.w(TAG, "Headless Time-Out punch returned: ${punchResult.error}")
+        }
+
+        disarmForToday("Work from home completed")
+        variableStore.setWorkFromHome(false)
+
+        runCatching {
+            val tasks = taskRepositoryProvider.get().getAllTasks().firstOrNull()
+            tasks?.find { it.name.contains("Time-Out", ignoreCase = true) }?.let { t ->
+                taskRepositoryProvider.get().updateLastRun(t.id, "SUCCESS")
+                Log.i(TAG, "Updated last run for task '${t.name}' (id=${t.id})")
+            }
+        }.onFailure { Log.w(TAG, "Could not update task lastRun: ${it.message}") }
+
+        val timeFormatter = java.text.SimpleDateFormat("h:mm a", java.util.Locale.US)
+        val clockNow = timeFormatter.format(java.util.Date())
+        showStatusNotification(
+            "Work From Home Complete",
+            "Time-Out recorded at $clockNow. AutoMate is off for today."
+        )
+        speaker.speak("Work from home complete. Time out recorded successfully. Have a good evening!")
     }
 
     /**

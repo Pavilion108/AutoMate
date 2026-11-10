@@ -53,6 +53,12 @@ public class AutoMateTools implements ToolSet {
         return block(c -> bridge.recordManualTimeIn((Continuation) c));
     }
 
+    @Tool(description = "Record work from home: immediately marks Time-In and schedules automatic Time-Out (7 hours on Saturday, 8 hours 30 mins on other working days).")
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> workFromHome() {
+        return block(c -> bridge.workFromHome((Continuation) c));
+    }
+
     @Tool(description = "Mark time-out now: performs the Beehive checkout.")
     @SuppressWarnings("unchecked")
     public Map<String, Object> timeOut() {

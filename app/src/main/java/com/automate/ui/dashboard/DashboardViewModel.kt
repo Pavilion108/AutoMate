@@ -60,6 +60,7 @@ data class DashboardUiState(
     /** Overlay ("display pop-up windows") grant — needed for the live arrival map. */
     val canDrawOverlays: Boolean = false,
     val isClockedIn: Boolean = false,
+    val isWorkFromHome: Boolean = false,
     val attendanceStatusText: String = "Not Clocked In"
 )
 
@@ -139,14 +140,17 @@ class DashboardViewModel @Inject constructor(
                 variableStore.getAllVariables()
             ) { tasks, locations, variables ->
                 val isTimedIn = variableStore.isTimedInToday()
+                val isWfh = variableStore.isWorkFromHome()
                 val epochMsStr = variables["time_in_epoch_ms"]
                 val timeStr = epochMsStr?.toLongOrNull()?.let {
                     java.text.SimpleDateFormat("hh:mm a", java.util.Locale.getDefault()).format(java.util.Date(it))
                 }
                 val isArmed = variables["armed"]?.toBoolean() ?: false
                 val attendanceText = when {
+                    isTimedIn && isWfh && timeStr != null -> "WFH Active (In at $timeStr)"
                     isTimedIn && timeStr != null -> "Clocked In ($timeStr)"
                     isTimedIn -> "Clocked In"
+                    isWfh -> "Work From Home"
                     isArmed -> "Armed for Check-In"
                     else -> "Not Clocked In"
                 }
@@ -156,6 +160,7 @@ class DashboardViewModel @Inject constructor(
                     isGeofenceEnabled = locations.isNotEmpty(),
                     isArmed = isArmed,
                     isClockedIn = isTimedIn,
+                    isWorkFromHome = isWfh,
                     attendanceStatusText = attendanceText,
                     tasks = tasks.map { task ->
                         TaskUiModel(
@@ -240,6 +245,12 @@ class DashboardViewModel @Inject constructor(
     fun recordManualTimeIn() {
         viewModelScope.launch {
             taskRunner.scheduleTimeOutPromptsForManualTimeIn()
+        }
+    }
+
+    fun startWorkFromHome() {
+        viewModelScope.launch {
+            taskRunner.handleMorningResponse(com.automate.engine.TaskRunner.MorningChoice.WFH)
         }
     }
 

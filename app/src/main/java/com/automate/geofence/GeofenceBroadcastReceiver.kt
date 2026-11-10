@@ -42,8 +42,30 @@ class GeofenceBroadcastReceiver : BroadcastReceiver() {
 
             // Morning prompt response
             "MORNING_RESPONSE" -> {
-                val goingToWork = intent.getBooleanExtra("going_to_work", false)
-                taskRunner.handleMorningResponse(goingToWork)
+                val choiceStr = intent.getStringExtra("choice")
+                val choice = when (choiceStr) {
+                    "WFH" -> com.automate.engine.TaskRunner.MorningChoice.WFH
+                    "HOME" -> com.automate.engine.TaskRunner.MorningChoice.HOME
+                    "OFFICE" -> com.automate.engine.TaskRunner.MorningChoice.OFFICE
+                    else -> {
+                        if (intent.getBooleanExtra("going_to_work", false)) com.automate.engine.TaskRunner.MorningChoice.OFFICE
+                        else com.automate.engine.TaskRunner.MorningChoice.HOME
+                    }
+                }
+                Log.i(TAG, "Morning prompt response received: choice=$choice")
+                taskRunner.handleMorningResponse(choice)
+            }
+
+            // WFH Time-Out trigger (from exact shift duration alarm)
+            "WFH_TIMEOUT_TRIGGER" -> {
+                Log.i(TAG, "WFH shift complete alarm fired, performing Time-Out")
+                scope.launch { taskRunner.performWfhTimeOut() }
+            }
+
+            // Manual test: trigger WFH flow directly
+            "TEST_WFH" -> {
+                Log.i(TAG, "Test mode: triggering WFH flow")
+                scope.launch { taskRunner.executeWorkFromHomeFlow() }
             }
 
             // Time-out response

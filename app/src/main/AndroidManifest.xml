@@ -131,12 +131,14 @@
                 <action android:name="MORNING_RESPONSE" />
                 <action android:name="TIME_OUT_RESPONSE" />
                 <action android:name="TIME_OUT_TRIGGER" />
+                <action android:name="WFH_TIMEOUT_TRIGGER" />
                 <action android:name="com.automate.GEOFENCE_TRANSITION" />
                 <action android:name="com.automate.REFRESH_LOCATION" />
                 <action android:name="MORNING_PROMPT" />
                 <action android:name="TEST_TIME_IN" />
                 <action android:name="TEST_TIME_OUT" />
                 <action android:name="TEST_MORNING" />
+                <action android:name="TEST_WFH" />
                 <action android:name="TEST_TIMEOUT_PROMPT" />
                 <action android:name="MANUAL_TIME_IN" />
                 <action android:name="ARM_TODAY"/>

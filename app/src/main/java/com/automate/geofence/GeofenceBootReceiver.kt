@@ -24,6 +24,7 @@ class GeofenceBootReceiver : BroadcastReceiver() {
     @Inject lateinit var geofenceLocationDao: GeofenceLocationDao
     @Inject lateinit var geofenceRegistrar: GeofenceRegistrar
     @Inject lateinit var variableStore: VariableStore
+    @Inject lateinit var taskRunner: com.automate.engine.TaskRunner
 
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
@@ -62,6 +63,21 @@ class GeofenceBootReceiver : BroadcastReceiver() {
                         }
                         AccessibilityWatchdogWorker.enqueue(context)
                         AccessibilityJobService.schedule(context)
+
+                        // Reschedule morning prompt so it survives reboot and APK updates
+                        com.automate.engine.MorningPromptScheduler.scheduleNext(context)
+
+                        // If user is working from home today, restore WFH alarm or punch out if time elapsed
+                        if (variableStore.isWorkFromHome() && variableStore.isTimedInToday()) {
+                            val targetMs = variableStore.getWfhTargetTimeOutMs()
+                            if (targetMs > System.currentTimeMillis()) {
+                                Log.i(TAG, "Boot: restoring WFH Time-Out alarm for ${java.util.Date(targetMs)}")
+                                taskRunner.scheduleWfhTimeOutAlarm(targetMs)
+                            } else if (targetMs > 0) {
+                                Log.i(TAG, "Boot: WFH shift already completed while device was offline, recording Time-Out now")
+                                taskRunner.performWfhTimeOut()
+                            }
+                        }
                     } finally {
                         pending.finish()
                     }

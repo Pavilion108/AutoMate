@@ -48,7 +48,8 @@ class AgentController @Inject constructor(
     private val stt: SpeechToText,
     private val llm: LocalLlm,
     private val downloader: ModelDownloader,
-    private val speaker: BriefingSpeaker
+    private val speaker: BriefingSpeaker,
+    private val statusBridge: StatusBridge
 ) {
     private val tag = "AgentController"
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -161,6 +162,39 @@ class AgentController @Inject constructor(
                         transcript = "",
                         error = "Did not catch that — try again"
                     )
+                    return@launch
+                }
+
+                val lower = transcript.lowercase(java.util.Locale.ROOT).trim()
+                if (lower.contains("work from home") || lower.contains("working from home") || lower == "wfh") {
+                    statusBridge.workFromHome()
+                    val answer = "Working from home recorded."
+                    _state.value = _state.value.copy(
+                        stage = VoiceStage.IDLE,
+                        response = answer,
+                        log = (_state.value.log + "You: $transcript\nAutoMate: $answer").takeLast(20)
+                    )
+                    refreshModelState()
+                    return@launch
+                } else if (lower.contains("going to office") || lower.contains("going to work") || lower == "office") {
+                    statusBridge.armForToday()
+                    val answer = "Office mode armed."
+                    _state.value = _state.value.copy(
+                        stage = VoiceStage.IDLE,
+                        response = answer,
+                        log = (_state.value.log + "You: $transcript\nAutoMate: $answer").takeLast(20)
+                    )
+                    refreshModelState()
+                    return@launch
+                } else if (lower.contains("stay home") || lower.contains("staying home") || lower.contains("not going") || lower == "off") {
+                    statusBridge.disarmForToday("Staying home")
+                    val answer = "Disarmed for today."
+                    _state.value = _state.value.copy(
+                        stage = VoiceStage.IDLE,
+                        response = answer,
+                        log = (_state.value.log + "You: $transcript\nAutoMate: $answer").takeLast(20)
+                    )
+                    refreshModelState()
                     return@launch
                 }
 

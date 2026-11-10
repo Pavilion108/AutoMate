@@ -104,6 +104,19 @@ class VariableStore @Inject constructor(
         setVariable("going_to_work_date", todayStamp(), "STRING")
     }
 
+    suspend fun isWorkFromHome(): Boolean = flagValidToday("work_from_home", "wfh_date")
+    suspend fun setWorkFromHome(value: Boolean) {
+        setBooleanVariable("work_from_home", value)
+        setVariable("wfh_date", todayStamp(), "STRING")
+    }
+
+    suspend fun getWfhTargetTimeOutMs(): Long {
+        return getVariable("wfh_target_timeout_ms")?.toLongOrNull() ?: 0L
+    }
+    suspend fun setWfhTargetTimeOutMs(timeMs: Long) {
+        setVariable("wfh_target_timeout_ms", timeMs.toString(), "LONG")
+    }
+
     suspend fun getWorkDurationHours(): Float {
         return getVariable("work_duration_hours")?.toFloatOrNull() ?: 6f
     }
