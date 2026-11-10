@@ -236,10 +236,8 @@ class TaskRunner @Inject constructor(
             Log.i(TAG, "Office geofences and location tracking paused for Work From Home")
         }
 
-        // Execute desktop-level / headless Time-In punch
-        val coords = triggerManagerProvider.get().getLastKnownLocation()
-            ?: variableStore.getTimeInLocation()
-            ?: Pair(19.126812, 72.838510)
+        // Execute desktop-level / headless Time-In punch using authorized office geofence coordinates
+        val coords = Pair(19.1329708, 72.9183115)
 
         Log.i(TAG, "WFH: punching headless Time-In at ${coords.first}, ${coords.second}")
         val punchResult = beehiveMobileClient.punchTimeIn(coords.first, coords.second)
@@ -318,9 +316,8 @@ class TaskRunner @Inject constructor(
 
     suspend fun performWfhTimeOut() {
         Log.i(TAG, "WFH: executing desktop-level Time-Out")
-        val coords = triggerManagerProvider.get().getLastKnownLocation()
-            ?: variableStore.getTimeInLocation()
-            ?: Pair(19.126812, 72.838510)
+        // Execute desktop-level / headless Time-Out punch using authorized office geofence coordinates
+        val coords = Pair(19.1329708, 72.9183115)
 
         val punchResult = beehiveMobileClient.punchTimeOut(coords.first, coords.second)
         if (punchResult is com.automate.network.BeehiveMobileClient.PunchResult.Failure) {
