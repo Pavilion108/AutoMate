@@ -70,6 +70,8 @@ fun DashboardScreen(
                     isAccessibilityEnabled = uiState.isAccessibilityEnabled,
                     isGeofenceEnabled = uiState.isGeofenceEnabled,
                     isArmed = uiState.isArmed,
+                    isClockedIn = uiState.isClockedIn,
+                    attendanceStatusText = uiState.attendanceStatusText,
                     onToggleAccessibility = {
                         context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                     }
@@ -329,6 +331,8 @@ fun StatusCard(
     isAccessibilityEnabled: Boolean,
     isGeofenceEnabled: Boolean,
     isArmed: Boolean,
+    isClockedIn: Boolean = false,
+    attendanceStatusText: String = "Not Clocked In",
     onToggleAccessibility: () -> Unit
 ) {
     Card(
@@ -345,6 +349,11 @@ fun StatusCard(
             )
             Spacer(modifier = Modifier.height(8.dp))
 
+            StatusRow(
+                label = "Beehive Attendance",
+                isEnabled = isClockedIn,
+                statusText = attendanceStatusText
+            )
             StatusRow(
                 label = "Accessibility Service",
                 isEnabled = isAccessibilityEnabled,
@@ -363,7 +372,12 @@ fun StatusCard(
 }
 
 @Composable
-fun StatusRow(label: String, isEnabled: Boolean, onClick: (() -> Unit)? = null) {
+fun StatusRow(
+    label: String,
+    isEnabled: Boolean,
+    statusText: String? = null,
+    onClick: (() -> Unit)? = null
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -371,7 +385,16 @@ fun StatusRow(label: String, isEnabled: Boolean, onClick: (() -> Unit)? = null) 
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(label, style = MaterialTheme.typography.bodyMedium)
+        Column {
+            Text(label, style = MaterialTheme.typography.bodyMedium)
+            if (statusText != null) {
+                Text(
+                    text = statusText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (isEnabled) StatusGreen else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(
                 imageVector = if (isEnabled) Icons.Default.CheckCircle else Icons.Default.Cancel,

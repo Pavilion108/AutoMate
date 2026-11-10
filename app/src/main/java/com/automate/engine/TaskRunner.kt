@@ -20,6 +20,7 @@ import com.automate.domain.model.Task
 import android.view.accessibility.AccessibilityNodeInfo
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.firstOrNull
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -31,7 +32,8 @@ class TaskRunner @Inject constructor(
     private val triggerManagerProvider: dagger.Lazy<TriggerManager>,
     private val metroTicketFlow: com.automate.profiles.metro.MetroTicketFlow,
     private val beehiveMobileClient: com.automate.network.BeehiveMobileClient,
-    private val speaker: com.automate.voice.BriefingSpeaker
+    private val speaker: com.automate.voice.BriefingSpeaker,
+    private val taskRepositoryProvider: dagger.Lazy<com.automate.domain.repository.TaskRepository>
 ) {
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private var notificationId = 2000
@@ -224,13 +226,21 @@ class TaskRunner @Inject constructor(
 
         val regs = data.optJSONArray("regularization")
         if (regs != null && regs.length() > 0) {
-            val urgent = regs.getJSONObject(0)
-            val date = urgent.optString("date")
-            val daysLeft = urgent.optInt("days_left", 0)
-            parts += when {
-                daysLeft <= 0 -> "Regularization for $date expires today."
-                daysLeft == 1 -> "Regularization for $date expires tomorrow."
-                else -> "Regularization for $date has $daysLeft days left."
+            val notices = mutableListOf<String>()
+            for (i in 0 until regs.length()) {
+                val obj = regs.getJSONObject(i)
+                val day = obj.optString("day")
+                val date = obj.optString("date")
+                val status = obj.optString("status")
+                val isHalf = status.contains("half", ignoreCase = true)
+                val desc = if (isHalf) "a half day" else "an absent status"
+                val whenText = if (day.isNotBlank()) "on $day, $date" else "on $date"
+                notices += "$desc $whenText"
+            }
+            if (notices.size == 1) {
+                parts += "Notice: you have ${notices[0]} within your 7-day regularization window."
+            } else {
+                parts += "Notice: you have ${notices.dropLast(1).joinToString(", ")} and ${notices.last()} within your 7-day regularization window."
             }
         }
 
@@ -1410,6 +1420,14 @@ class TaskRunner @Inject constructor(
         scheduleTimeOutPrompts()
 
         runCatching {
+            val tasks = taskRepositoryProvider.get().getAllTasks().firstOrNull()
+            tasks?.find { it.name.contains("Time-In", ignoreCase = true) }?.let { t ->
+                taskRepositoryProvider.get().updateLastRun(t.id, "SUCCESS")
+                Log.i(TAG, "Updated last run for task '${t.name}' (id=${t.id})")
+            }
+        }.onFailure { Log.w(TAG, "Could not update task lastRun: ${it.message}") }
+
+        runCatching {
             triggerManagerProvider.get().stopLocationTracking()
             triggerManagerProvider.get().disableGeofences()
             KeepAliveService.stop(context)
@@ -1980,6 +1998,12 @@ class TaskRunner @Inject constructor(
                     if (punchResult is com.automate.network.BeehiveMobileClient.PunchResult.Success) {
                         Log.i(TAG, "Headless Time-Out punch succeeded in milliseconds!")
                         disarmForToday("time-out recorded")
+                        runCatching {
+                            val tasks = taskRepositoryProvider.get().getAllTasks().firstOrNull()
+                            tasks?.find { it.name.contains("Time-Out", ignoreCase = true) }?.let { t ->
+                                taskRepositoryProvider.get().updateLastRun(t.id, "SUCCESS")
+                            }
+                        }
                         showStatusNotification("Time-Out Recorded", "Have a good evening! AutoMate is off for today.")
                         speaker.speak("Time out recorded successfully. Have a good evening!")
                         return@launch
@@ -2073,6 +2097,12 @@ class TaskRunner @Inject constructor(
                 // Full teardown: the day is over, so the app goes completely idle rather
                 // than sitting on a foreground service and GPS until the cutoff alarm.
                 disarmForToday("time-out recorded")
+                runCatching {
+                    val tasks = taskRepositoryProvider.get().getAllTasks().firstOrNull()
+                    tasks?.find { it.name.contains("Time-Out", ignoreCase = true) }?.let { t ->
+                        taskRepositoryProvider.get().updateLastRun(t.id, "SUCCESS")
+                    }
+                }
                 showStatusNotification("Time-Out Recorded", "Have a good evening! AutoMate is off for today.")
                 actionExecutor.executeAction(Action(
                     type = ActionType.GLOBAL_ACTION,

@@ -58,7 +58,9 @@ data class DashboardUiState(
     /** Timesheet pipeline runs in dry mode (nothing written to the portal). */
     val isPipelineDry: Boolean = true,
     /** Overlay ("display pop-up windows") grant — needed for the live arrival map. */
-    val canDrawOverlays: Boolean = false
+    val canDrawOverlays: Boolean = false,
+    val isClockedIn: Boolean = false,
+    val attendanceStatusText: String = "Not Clocked In"
 )
 
 @HiltViewModel
@@ -67,7 +69,8 @@ class DashboardViewModel @Inject constructor(
     private val repository: TaskRepository,
     private val taskRunner: TaskRunner,
     private val variableStore: VariableStore,
-    private val triggerManager: TriggerManager
+    private val triggerManager: TriggerManager,
+    private val beehiveMobileClient: com.automate.network.BeehiveMobileClient
 ) : AndroidViewModel(application) {
 
     companion object {
@@ -135,10 +138,25 @@ class DashboardViewModel @Inject constructor(
                 repository.getAllLocations(),
                 variableStore.getAllVariables()
             ) { tasks, locations, variables ->
+                val isTimedIn = variableStore.isTimedInToday()
+                val epochMsStr = variables["time_in_epoch_ms"]
+                val timeStr = epochMsStr?.toLongOrNull()?.let {
+                    java.text.SimpleDateFormat("hh:mm a", java.util.Locale.getDefault()).format(java.util.Date(it))
+                }
+                val isArmed = variables["armed"]?.toBoolean() ?: false
+                val attendanceText = when {
+                    isTimedIn && timeStr != null -> "Clocked In ($timeStr)"
+                    isTimedIn -> "Clocked In"
+                    isArmed -> "Armed for Check-In"
+                    else -> "Not Clocked In"
+                }
+
                 DashboardUiState(
                     isAccessibilityEnabled = AutoMateAccessibilityService.isEnabled(getApplication()),
                     isGeofenceEnabled = locations.isNotEmpty(),
-                    isArmed = variables["armed"]?.toBoolean() ?: false,
+                    isArmed = isArmed,
+                    isClockedIn = isTimedIn,
+                    attendanceStatusText = attendanceText,
                     tasks = tasks.map { task ->
                         TaskUiModel(
                             id = task.id,
@@ -167,12 +185,33 @@ class DashboardViewModel @Inject constructor(
                         isAccessibilityEnabled = state.isAccessibilityEnabled,
                         isGeofenceEnabled = state.isGeofenceEnabled,
                         isArmed = state.isArmed,
+                        isClockedIn = state.isClockedIn,
+                        attendanceStatusText = state.attendanceStatusText,
                         tasks = state.tasks,
                         locations = state.locations,
                         isPipelineDry = isPipelineDry(),
                         canDrawOverlays = Settings.canDrawOverlays(getApplication())
                     )
                 }
+            }
+        }
+
+        // Background query to live Beehive server to sync exact punch times
+        viewModelScope.launch {
+            try {
+                val live = beehiveMobileClient.getAttendanceStatus()
+                if (live != null && !live.isError) {
+                    val inTime = live.inTime.trim()
+                    val outTime = live.outTime.trim()
+                    if (outTime.isNotEmpty()) {
+                        _uiState.update { it.copy(isClockedIn = false, attendanceStatusText = "Clocked Out ($outTime)") }
+                    } else if (inTime.isNotEmpty()) {
+                        variableStore.setTimedInToday(true)
+                        _uiState.update { it.copy(isClockedIn = true, attendanceStatusText = "Clocked In ($inTime)") }
+                    }
+                }
+            } catch (e: Exception) {
+                Log.d(TAG, "Live status query skipped: ${e.message}")
             }
         }
     }
