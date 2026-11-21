@@ -249,7 +249,7 @@ class TaskRunner @Inject constructor(
     }
 
     suspend fun executeWorkFromHomeFlow() {
-        Log.i(TAG, "Starting Work From Home automation flow")
+        Log.i(TAG, "Starting Work From Home automation flow (Desktop Level)")
         variableStore.setWorkFromHome(true)
         variableStore.setGoingToWork(true)
 
@@ -261,19 +261,15 @@ class TaskRunner @Inject constructor(
             Log.i(TAG, "Office geofences and location tracking paused for Work From Home")
         }
 
-        // Execute desktop-level / headless Time-In punch using authorized office geofence coordinates
-        val coords = Pair(19.1329708, 72.9183115)
-
-        Log.i(TAG, "WFH: punching headless Time-In at ${coords.first}, ${coords.second}")
-        val punchResult = beehiveMobileClient.punchTimeIn(coords.first, coords.second)
-        if (punchResult is com.automate.network.BeehiveMobileClient.PunchResult.Failure) {
-            Log.w(TAG, "Headless Time-In punch returned: ${punchResult.error}")
-        }
+        // Execute desktop-level Time-In punch (no physical office geofence coordinates required)
+        Log.i(TAG, "WFH: executing desktop-level Time-In without office geofence coordinates")
+        val punchSuccess = CodespacePipeline.triggerDesktopPunch(variableStore, "in")
+        Log.i(TAG, "Desktop WFH Time-In result: ok=$punchSuccess")
 
         val nowMs = System.currentTimeMillis()
         variableStore.setTimedInToday(true)
         variableStore.setVariable("time_in_epoch_ms", nowMs.toString(), "LONG")
-        variableStore.setTimeInLocation(coords.first, coords.second)
+        variableStore.setTimeInLocation(0.0, 0.0)
 
         // Update last run for Room DB task
         runCatching {
@@ -340,14 +336,9 @@ class TaskRunner @Inject constructor(
     }
 
     suspend fun performWfhTimeOut() {
-        Log.i(TAG, "WFH: executing desktop-level Time-Out")
-        // Execute desktop-level / headless Time-Out punch using authorized office geofence coordinates
-        val coords = Pair(19.1329708, 72.9183115)
-
-        val punchResult = beehiveMobileClient.punchTimeOut(coords.first, coords.second)
-        if (punchResult is com.automate.network.BeehiveMobileClient.PunchResult.Failure) {
-            Log.w(TAG, "Headless Time-Out punch returned: ${punchResult.error}")
-        }
+        Log.i(TAG, "WFH: executing desktop-level Time-Out without office geofence coordinates")
+        val punchSuccess = CodespacePipeline.triggerDesktopPunch(variableStore, "out")
+        Log.i(TAG, "Desktop WFH Time-Out result: ok=$punchSuccess")
 
         disarmForToday("Work from home completed")
         variableStore.setWorkFromHome(false)
@@ -719,15 +710,29 @@ class TaskRunner @Inject constructor(
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val yesIntent = Intent(context, com.automate.geofence.GeofenceBroadcastReceiver::class.java).apply {
+        // Option 1: Single Journey (One Way)
+        val singleIntent = Intent(context, com.automate.geofence.GeofenceBroadcastReceiver::class.java).apply {
             action = "METRO_PROMPT_RESPONSE"
             putExtra("need_metro", true)
+            putExtra("trip_type", "Single")
         }
-        val yesPending = PendingIntent.getBroadcast(
-            context, 301, yesIntent,
+        val singlePending = PendingIntent.getBroadcast(
+            context, 301, singleIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        // Option 2: Return Journey (Round Trip)
+        val returnIntent = Intent(context, com.automate.geofence.GeofenceBroadcastReceiver::class.java).apply {
+            action = "METRO_PROMPT_RESPONSE"
+            putExtra("need_metro", true)
+            putExtra("trip_type", "Return")
+        }
+        val returnPending = PendingIntent.getBroadcast(
+            context, 303, returnIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        // Option 3: Skip
         val noIntent = Intent(context, com.automate.geofence.GeofenceBroadcastReceiver::class.java).apply {
             action = "METRO_PROMPT_RESPONSE"
             putExtra("need_metro", false)
@@ -739,30 +744,33 @@ class TaskRunner @Inject constructor(
 
         val notification = NotificationCompat.Builder(context, AutoMateApp.CHANNEL_MORNING_PROMPT)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
-            .setContentTitle("Metro Ticket")
-            .setContentText("Need a metro ticket today?")
+            .setContentTitle("🚇 Mumbai Metro Ticket")
+            .setContentText("Need a metro ticket today? Choose Single or Return journey:")
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setContentIntent(pendingIntent)
             .setAutoCancel(true)
-            .addAction(android.R.drawable.ic_menu_send, "Yes, book ticket", yesPending)
-            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "No, skip", noPending)
+            .addAction(android.R.drawable.ic_menu_directions, "Single (One Way)", singlePending)
+            .addAction(android.R.drawable.ic_menu_rotate, "Return (Round Trip)", returnPending)
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Skip", noPending)
             .build()
 
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         cancelPrompt(metroPromptNotifId)
         metroPromptNotifId = notificationId
         manager.notify(notificationId++, notification)
-        Log.i(TAG, "Metro prompt sent")
+        Log.i(TAG, "Metro prompt sent with Single, Return, and Skip options")
     }
 
-    fun handleMetroPromptResponse(needMetro: Boolean) {
+    fun handleMetroPromptResponse(needMetro: Boolean, tripType: String = "Single") {
         cancelPrompt(metroPromptNotifId)
         scope.launch {
             if (needMetro) {
-                Log.i(TAG, "User needs metro ticket - starting booking flow")
-                showStatusNotification("Metro Ticket", "Starting booking flow...")
-                metroTicketFlow.start()
+                Log.i(TAG, "User selected $tripType Metro ticket - starting booking flow")
+                variableStore.setVariable("metro_trip_type", tripType, "STRING")
+                showStatusNotification("Metro Ticket ($tripType)", "Starting booking for $tripType journey...")
+                speaker.speak("Booking $tripType Mumbai Metro ticket for you")
+                metroTicketFlow.start(tripType)
             } else {
                 Log.i(TAG, "User skipped metro ticket")
                 showStatusNotification("Skipped", "No metro ticket today")

@@ -282,6 +282,40 @@ object CodespacePipeline {
         }
     }
 
+    /**
+     * Executes desktop-level Time-In / Time-Out for Work From Home without requiring
+     * physical office geofence coordinates.
+     */
+    suspend fun triggerDesktopPunch(store: VariableStore, action: String): Boolean {
+        val cs = store.getVariable("codespace_name")?.ifBlank { null } ?: DEFAULT_CODESPACE
+        val token = store.getVariable("github_token") ?: ""
+        val key = store.getVariable("upload_key")?.ifBlank { null } ?: DEFAULT_KEY
+        val base = resolveBaseUrl(cs, token, store)
+
+        return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            try {
+                val url = URL("$base/punch?key=$key")
+                val conn = url.openConnection() as HttpURLConnection
+                conn.requestMethod = "POST"
+                conn.connectTimeout = 10000
+                conn.readTimeout = 10000
+                conn.doOutput = true
+                conn.setRequestProperty("Content-Type", "application/json")
+                val payload = JSONObject().apply {
+                    put("action", action)
+                    put("mode", "desktop_wfh")
+                }
+                conn.outputStream.use { it.write(payload.toString().toByteArray()) }
+                val code = conn.responseCode
+                Log.i(TAG, "Desktop WFH punch ($action) response code: $code")
+                code in 200..299
+            } catch (e: Exception) {
+                Log.w(TAG, "Desktop WFH punch call failed: ${e.message}")
+                false
+            }
+        }
+    }
+
     private suspend fun resolveBaseUrl(cs: String, token: String, store: VariableStore): String {
         val override = store.getVariable("upload_base_url")?.trim()?.trimEnd('/')
         if (!override.isNullOrBlank()) {

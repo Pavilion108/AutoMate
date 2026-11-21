@@ -150,6 +150,7 @@
                 <action android:name="SHOW_RETURN_TICKET" />
                 <action android:name="TEST_SPEAK" />
                 <action android:name="TEST_MORNING_BRIEFING" />
+                <action android:name="TEST_METRO_PROMPT" />
             </intent-filter>
         </receiver>
 

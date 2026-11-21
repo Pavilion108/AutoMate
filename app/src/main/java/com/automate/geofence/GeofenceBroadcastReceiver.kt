@@ -79,7 +79,14 @@ class GeofenceBroadcastReceiver : BroadcastReceiver() {
             // Metro prompt response
             "METRO_PROMPT_RESPONSE" -> {
                 val needMetro = intent.getBooleanExtra("need_metro", false)
-                taskRunner.handleMetroPromptResponse(needMetro)
+                val tripType = intent.getStringExtra("trip_type") ?: if (intent.getBooleanExtra("is_return", false)) "Return" else "Single"
+                taskRunner.handleMetroPromptResponse(needMetro, tripType)
+            }
+
+            // Test: send metro prompt notification
+            "TEST_METRO_PROMPT" -> {
+                Log.i(TAG, "Test metro prompt requested")
+                taskRunner.sendMetroPrompt()
             }
 
             // Time-out trigger (from alarm)
