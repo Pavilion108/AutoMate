@@ -35,6 +35,14 @@ class BeehiveMobileClient @Inject constructor(
         val apiKey: String
     )
 
+    data class RegularizationItem(
+        val date: String,
+        val day: String,
+        val status: String,
+        val daysAgo: Int,
+        val daysLeft: Int
+    )
+
     data class AttendanceStatus(
         val isError: Boolean,
         val errorMsg: String,
@@ -190,6 +198,77 @@ class BeehiveMobileClient @Inject constructor(
             isOutTime = isOutTime,
             shiftOutTime = shiftOutTime
         )
+    }
+
+    /**
+     * Queries the live monthly calendar and returns any absent or half-day attendance items
+     * falling within the 7-day regularization window.
+     */
+    suspend fun getCalendarRegularization(userId: Int? = null): List<RegularizationItem> = withContext(Dispatchers.IO) {
+        val resolvedUserId = userId ?: getUserId()
+        val creds = getCredentials()
+
+        val cal = java.util.Calendar.getInstance()
+        cal.set(java.util.Calendar.DAY_OF_MONTH, 1)
+        val sdf = java.text.SimpleDateFormat("dd/MM/yyyy", java.util.Locale.US)
+        val start = sdf.format(cal.time)
+        cal.set(java.util.Calendar.DAY_OF_MONTH, cal.getActualMaximum(java.util.Calendar.DAY_OF_MONTH))
+        val end = sdf.format(cal.time)
+
+        val soap = """
+            <soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:tem="http://tempuri.org/">
+              <soapenv:Header>
+                <APIKey xmlns="http://beehivehronline.com/v1">${creds.apiKey}</APIKey>
+                <APICode xmlns="http://beehivehronline.com/v1">${creds.apiCode}</APICode>
+              </soapenv:Header>
+              <soapenv:Body>
+                <tem:GetCalendarNew>
+                  <tem:userid>$resolvedUserId</tem:userid>
+                  <tem:start>$start</tem:start>
+                  <tem:end>$end</tem:end>
+                  <tem:pageType></tem:pageType>
+                </tem:GetCalendarNew>
+              </soapenv:Body>
+            </soapenv:Envelope>
+        """.trimIndent()
+
+        val xml = callSoap(creds.apiUrl, "http://tempuri.org/IBeehiveMobileService/GetCalendarNew", soap)
+            ?: return@withContext emptyList()
+
+        val items = Regex("<a:CalendarDataNew>(.*?)</a:CalendarDataNew>", RegexOption.DOT_MATCHES_ALL).findAll(xml)
+        val todayCal = java.util.Calendar.getInstance()
+        val isoFormat = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+        val dayFormat = java.text.SimpleDateFormat("EEEE", java.util.Locale.US)
+        val result = mutableListOf<RegularizationItem>()
+
+        for (it in items) {
+            val block = it.groupValues[1]
+            val type = Regex("<a:type>(.*?)</a:type>").find(block)?.groupValues?.get(1) ?: ""
+            if (type != "status") continue
+
+            val title = Regex("<a:title>(.*?)</a:title>").find(block)?.groupValues?.get(1) ?: ""
+            val titleLower = title.lowercase()
+            if (!titleLower.contains("half") && !titleLower.contains("absent")) continue
+
+            val startTag = Regex("<a:start>(.*?)</a:start>").find(block)?.groupValues?.get(1) ?: ""
+            val datePart = startTag.split("T").firstOrNull() ?: continue
+            val itemDate = try { isoFormat.parse(datePart) } catch (e: Exception) { null } ?: continue
+
+            val diffMs = todayCal.timeInMillis - itemDate.time
+            val daysAgo = (diffMs / (24 * 3600 * 1000)).toInt()
+            if (daysAgo in 1..7) {
+                result.add(
+                    RegularizationItem(
+                        date = sdf.format(itemDate),
+                        day = dayFormat.format(itemDate),
+                        status = title,
+                        daysAgo = daysAgo,
+                        daysLeft = (7 - daysAgo).coerceAtLeast(0)
+                    )
+                )
+            }
+        }
+        result.sortedByDescending { it.daysAgo }
     }
 
     /**

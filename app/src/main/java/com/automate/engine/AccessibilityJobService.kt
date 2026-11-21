@@ -20,52 +20,29 @@ import java.util.concurrent.Executors
 class AccessibilityJobService : JobService() {
 
     override fun onStartJob(params: JobParameters?): Boolean {
-        executor.execute {
-            try {
-                val enabled = AutoMateAccessibilityService.isEnabled(applicationContext)
-                val bound = AutoMateAccessibilityService.isBound
-                if (enabled && bound) {
-                    Log.d(TAG, "Persisted job: accessibility healthy")
-                } else {
-                    val rebound = AutoMateAccessibilityService.forceRebind(applicationContext)
-                    Log.i(TAG, "Persisted job: listed=$enabled bound=$bound rebound=$rebound")
-                    if (!rebound) AccessibilityNotifier.postActionRequired(applicationContext)
-                }
-            } catch (e: Exception) {
-                Log.w(TAG, "Persisted job failed", e)
-            } finally {
-                jobFinished(params, false)
-            }
-        }
-        return true
+        Log.i(TAG, "Persisted accessibility job invoked: no-op (watchdog disabled)")
+        jobFinished(params, false)
+        return false
     }
 
-    override fun onStopJob(params: JobParameters?): Boolean = true
+    override fun onStopJob(params: JobParameters?): Boolean = false
 
     companion object {
         private const val TAG = "AccessibilityJob"
         private const val JOB_ID = 4201
-        private val executor = Executors.newSingleThreadExecutor()
 
         fun schedule(context: Context) {
+            // Cancel instead of scheduling to eliminate background jitter
+            cancel(context)
+        }
+
+        fun cancel(context: Context) {
             try {
                 val scheduler = context.getSystemService(Context.JOB_SCHEDULER_SERVICE) as JobScheduler
-                if (scheduler.getPendingJob(JOB_ID) != null) {
-                    Log.d(TAG, "Persisted job already scheduled")
-                    return
-                }
-                val job = JobInfo.Builder(
-                    JOB_ID,
-                    ComponentName(context, AccessibilityJobService::class.java)
-                )
-                    .setPeriodic(15 * 60_000L)
-                    .setPersisted(true)
-                    .setRequiredNetworkType(JobInfo.NETWORK_TYPE_NONE)
-                    .build()
-                val result = scheduler.schedule(job)
-                Log.i(TAG, "Persisted accessibility job scheduled (result=$result)")
+                scheduler.cancel(JOB_ID)
+                Log.i(TAG, "Persisted accessibility job 4201 cancelled")
             } catch (e: Exception) {
-                Log.w(TAG, "Could not schedule persisted job", e)
+                Log.w(TAG, "Could not cancel persisted job", e)
             }
         }
     }

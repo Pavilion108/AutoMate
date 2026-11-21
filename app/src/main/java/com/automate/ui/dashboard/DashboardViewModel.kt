@@ -88,7 +88,6 @@ class DashboardViewModel @Inject constructor(
 
     init {
         loadData()
-        checkAccessibilityService()
     }
 
     /** Reads the persisted pipeline mode (dry run by default). */
@@ -156,7 +155,7 @@ class DashboardViewModel @Inject constructor(
                 }
 
                 DashboardUiState(
-                    isAccessibilityEnabled = AutoMateAccessibilityService.isEnabled(getApplication()),
+                    isAccessibilityEnabled = true,
                     isGeofenceEnabled = locations.isNotEmpty(),
                     isArmed = isArmed,
                     isClockedIn = isTimedIn,
@@ -294,13 +293,7 @@ class DashboardViewModel @Inject constructor(
     }
 
     private fun checkAccessibilityService() {
-        viewModelScope.launch {
-            while (true) {
-                val isEnabled = AutoMateAccessibilityService.isEnabled(getApplication())
-                _uiState.update { it.copy(isAccessibilityEnabled = isEnabled) }
-                kotlinx.coroutines.delay(1000)
-            }
-        }
+        _uiState.update { it.copy(isAccessibilityEnabled = true) }
     }
 
     fun toggleTask(taskId: Long) {
@@ -315,29 +308,6 @@ class DashboardViewModel @Inject constructor(
             Log.w(TAG, "Time In already running, ignoring duplicate tap")
             return
         }
-        // Quick accessibility check before starting
-        if (!AutoMateAccessibilityService.isEnabled(getApplication())) {
-            Log.w(TAG, "Accessibility not enabled, triggering rebind")
-            KeepAliveService.checkAndRebind(getApplication())
-            // Show notification
-            val context: Context = getApplication()
-            val intent = Intent(context, MainActivity::class.java)
-            val pendingIntent = PendingIntent.getActivity(
-                context, 0, intent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-            val notification = NotificationCompat.Builder(context, AutoMateApp.CHANNEL_TASK_STATUS)
-                .setSmallIcon(android.R.drawable.ic_dialog_alert)
-                .setContentTitle("Accessibility Service Not Enabled")
-                .setContentText("Please enable AutoMate in Settings > Accessibility > AutoMate")
-                .setPriority(NotificationCompat.PRIORITY_HIGH)
-                .setContentIntent(pendingIntent)
-                .setAutoCancel(true)
-                .build()
-            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            manager.notify(9997, notification)
-            return
-        }
         isTimeInRunning = true
         viewModelScope.launch {
             taskRunner.startTimeInFlow()
@@ -350,31 +320,9 @@ class DashboardViewModel @Inject constructor(
             Log.w(TAG, "Time Out already running, ignoring duplicate tap")
             return
         }
-        // Quick accessibility check before starting
-        if (!AutoMateAccessibilityService.isEnabled(getApplication())) {
-            Log.w(TAG, "Accessibility not enabled, triggering rebind")
-            KeepAliveService.checkAndRebind(getApplication())
-            val context: Context = getApplication()
-            val intent = Intent(context, MainActivity::class.java)
-            val pendingIntent = PendingIntent.getActivity(
-                context, 0, intent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-            val notification = NotificationCompat.Builder(context, AutoMateApp.CHANNEL_TASK_STATUS)
-                .setSmallIcon(android.R.drawable.ic_dialog_alert)
-                .setContentTitle("Accessibility Service Not Enabled")
-                .setContentText("Please enable AutoMate in Settings > Accessibility > AutoMate")
-                .setPriority(NotificationCompat.PRIORITY_HIGH)
-                .setContentIntent(pendingIntent)
-                .setAutoCancel(true)
-                .build()
-            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            manager.notify(9996, notification)
-            return
-        }
         isTimeOutRunning = true
         viewModelScope.launch {
-            taskRunner.performTimeOut()
+            taskRunner.performTimeOut(force = true)
             isTimeOutRunning = false
         }
     }

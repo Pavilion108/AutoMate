@@ -47,22 +47,15 @@ class GeofenceBootReceiver : BroadcastReceiver() {
                         // registrations — this receiver puts them back.
                         geofenceRegistrar.reRegisterAllGeofences()
 
-                        // Accessibility does not survive a reboot on MIUI: the master switch
-                        // is cleared and the framework keeps us in its "crashed" set. Fix
-                        // both immediately — a fence can fire before the app is ever opened,
-                        // and an unbound service would make that punch fail silently.
-                        val rebound = AutoMateAccessibilityService.forceRebind(context)
-                        Log.i(TAG, "Boot: accessibility rebound=$rebound")
-
                         val armed = variableStore.isArmed()
                         if (armed) {
                             Log.i(TAG, "Boot: armed, restoring location automation")
                             KeepAliveService.start(context)
                         } else {
-                            Log.i(TAG, "Boot: not armed — fence active, watchdog queued")
+                            Log.i(TAG, "Boot: not armed — fence active")
                         }
-                        AccessibilityWatchdogWorker.enqueue(context)
-                        AccessibilityJobService.schedule(context)
+                        AccessibilityWatchdogWorker.cancel(context)
+                        AccessibilityJobService.cancel(context)
 
                         // Reschedule morning prompt so it survives reboot and APK updates
                         com.automate.engine.MorningPromptScheduler.scheduleNext(context)

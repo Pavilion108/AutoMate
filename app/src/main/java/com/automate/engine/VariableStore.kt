@@ -153,6 +153,18 @@ class VariableStore @Inject constructor(
     suspend fun isMetroBookingActive(): Boolean = getBooleanVariable("metro_booking_active")
     suspend fun setMetroBookingActive(active: Boolean) = setBooleanVariable("metro_booking_active", active)
 
+    suspend fun isOutwardTicketReady(): Boolean = flagValidToday("metro_outward_ticket_ready", "metro_ticket_date")
+    suspend fun setOutwardTicketReady(ready: Boolean) {
+        setVariable("metro_ticket_date", todayStamp(), "STRING")
+        setBooleanVariable("metro_outward_ticket_ready", ready)
+    }
+
+    suspend fun isReturnTicketReady(): Boolean = flagValidToday("metro_return_ticket_ready", "metro_ticket_date")
+    suspend fun setReturnTicketReady(ready: Boolean) {
+        setVariable("metro_ticket_date", todayStamp(), "STRING")
+        setBooleanVariable("metro_return_ticket_ready", ready)
+    }
+
     // Predefined variables for screen unlock
     suspend fun getScreenLockPin(): String = getStringVariable("screen_lock_pin")
     suspend fun setScreenLockPin(pin: String) = setVariable("screen_lock_pin", pin.trim(), "STRING")

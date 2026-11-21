@@ -5,11 +5,14 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Rect
 import android.net.Uri
 import android.os.PowerManager
 import android.util.Log
 import android.view.accessibility.AccessibilityNodeInfo
+import androidx.core.app.NotificationCompat
 import com.automate.AutoMateApp
 import com.automate.MainActivity
 import com.automate.engine.AutoMateAccessibilityService
@@ -17,6 +20,8 @@ import com.automate.engine.VariableStore
 import com.automate.voice.BriefingSpeaker
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.*
+import java.io.File
+import java.io.FileOutputStream
 import java.net.URLEncoder
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -77,8 +82,15 @@ class MetroTicketFlow @Inject constructor(
                 val success = executeBookingFlow(service, botNumber, source, destination, tripType, message)
                 if (success) {
                     Log.i(TAG, "Metro ticket booked successfully! Holding screen bright for AFC gate scanning.")
-                    sendNotification("Metro Ticket Ready", "QR Code is on screen and ready to scan!")
-                    speaker.speak("Your Mumbai Metro ticket is ready. The QR code is on screen for scanning.")
+                    val isNear = checkNearStation()
+                    if (isNear) {
+                        Log.i(TAG, "User is near departure station — displaying Outward Ticket on watch immediately")
+                        showOutwardTicketOnWatch()
+                    } else {
+                        Log.i(TAG, "Ticket booked! Outward Ticket will display on watch when arriving near station")
+                        sendNotification("Metro Ticket Ready", "Ticket booked. QR Code will show on watch near station.")
+                        speaker.speak("Your Mumbai Metro ticket is booked. It will appear on your watch when you arrive at the station.")
+                    }
                 } else {
                     Log.w(TAG, "Metro ticket booking could not complete automatically")
                     sendNotification("Booking Paused", "Please check WhatsApp to finish your ticket booking.")
@@ -188,7 +200,7 @@ class MetroTicketFlow @Inject constructor(
 
         // STEP 10: Bot sends eTicket confirmation: download media/open QR code
         sendNotification("Booking Metro Ticket", "Retrieving eTicket QR code...")
-        val ticketReady = handleTicketArrival(service)
+        val ticketReady = handleTicketArrival(service, tripType)
         if (!ticketReady) {
             Log.e(TAG, "Could not open eTicket QR code")
             return false
@@ -255,54 +267,96 @@ class MetroTicketFlow @Inject constructor(
         destination: String,
         tripType: String
     ): Boolean {
-        // Fast wait for Webview to settle
-        delay(1200)
+        // Fastbooking routes take ~2-2.5 seconds to appear on WebView
+        Log.i(TAG, "Waiting 2.5s for Fastbooking routes to appear on screen...")
+        delay(2500)
+        dismissSecuritySheet(service)
+        delay(400)
         dismissSecuritySheet(service)
 
         val isDefaultRoute = source.contains("Andheri", ignoreCase = true) &&
                              destination.contains("Azad", ignoreCase = true)
 
-        // 1. Station Selection
+        // 1. Station Selection: Check Fastbooking route chip or tap coordinates
         if (isDefaultRoute) {
             Log.i(TAG, "Selecting default route: Andheri → Azad Nagar")
-            tapRatio(service, 0.333f, 0.270f) // (240, 445 on 720x1650)
+            val chip = service.findNodeByText("Andheri", exact = false)
+            if (chip != null && chip.isVisibleToUser) {
+                service.clickNodeRobustly(chip)
+                Log.i(TAG, "Clicked Fastbooking route chip directly via accessibility text")
+            } else {
+                tapRatio(service, 0.333f, 0.270f) // (240, 445 on 720x1650)
+            }
         } else {
             Log.i(TAG, "Selecting custom route: $source → $destination")
             selectStationDropdown(service, isSource = true, station = source)
-            delay(200)
+            delay(250)
             selectStationDropdown(service, isSource = false, station = destination)
         }
-        delay(250)
+        delay(400)
 
         // 2. Trip Type: Return vs Single
         if (tripType.equals("Return", ignoreCase = true)) {
             Log.i(TAG, "Selecting Return trip")
-            tapRatio(service, 0.736f, 0.442f) // (530, 730 on 720x1650)
+            val returnNode = service.findNodeByText("Return", exact = true)
+            if (returnNode != null && returnNode.isVisibleToUser) {
+                service.clickNodeRobustly(returnNode)
+            } else {
+                tapRatio(service, 0.736f, 0.442f) // (530, 730 on 720x1650)
+            }
         } else {
             Log.i(TAG, "Selecting Single trip")
-            tapRatio(service, 0.278f, 0.442f) // (200, 730 on 720x1650)
+            val singleNode = service.findNodeByText("Single", exact = true)
+            if (singleNode != null && singleNode.isVisibleToUser) {
+                service.clickNodeRobustly(singleNode)
+            } else {
+                tapRatio(service, 0.278f, 0.442f) // (200, 730 on 720x1650)
+            }
         }
-        delay(300)
+        delay(400)
 
         // 3. Click Proceed Button
         Log.i(TAG, "Clicking Proceed button on form")
-        tapRatio(service, 0.653f, 0.548f) // (470, 905 on 720x1650)
-        delay(350)
+        val proceedNode = service.findNodeByText("Proceed", exact = false)
+            ?: service.findNodeByText("PROCEED", exact = false)
+        if (proceedNode != null && proceedNode.isVisibleToUser) {
+            service.clickNodeRobustly(proceedNode)
+        } else {
+            tapRatio(service, 0.653f, 0.548f) // (470, 905 on 720x1650)
+        }
+        delay(450)
 
         // 4. On Ticket Summary Screen, Click "Pay Online"
         Log.i(TAG, "Clicking Pay Online button on summary screen")
-        tapRatio(service, 0.500f, 0.394f) // (360, 650 on 720x1650)
-        delay(350)
+        val payNode = service.findNodeByText("Pay Online", exact = false)
+            ?: service.findNodeByText("PAY ONLINE", exact = false)
+        if (payNode != null && payNode.isVisibleToUser) {
+            service.clickNodeRobustly(payNode)
+        } else {
+            tapRatio(service, 0.500f, 0.394f) // (360, 650 on 720x1650)
+        }
+        delay(450)
 
         // 5. On "Select Your Online Options" Bottom Sheet, Click "UPI Payment"
         Log.i(TAG, "Selecting UPI Payment option")
-        tapRatio(service, 0.750f, 0.809f) // (540, 1335 on 720x1650)
-        delay(300)
+        val upiNode = service.findNodeByText("UPI", exact = false)
+        if (upiNode != null && upiNode.isVisibleToUser) {
+            service.clickNodeRobustly(upiNode)
+        } else {
+            tapRatio(service, 0.750f, 0.809f) // (540, 1335 on 720x1650)
+        }
+        delay(350)
 
         // 6. On "UPI Payment" Confirmation Dialog, Click "Continue"
         Log.i(TAG, "Clicking Continue on UPI Payment confirmation dialog")
-        tapRatio(service, 0.500f, 0.485f) // (360, 800 on 720x1650)
-        delay(400)
+        val continueNode = service.findNodeByText("Continue", exact = false)
+            ?: service.findNodeByText("CONTINUE", exact = false)
+        if (continueNode != null && continueNode.isVisibleToUser) {
+            service.clickNodeRobustly(continueNode)
+        } else {
+            tapRatio(service, 0.500f, 0.485f) // (360, 800 on 720x1650)
+        }
+        delay(450)
 
         return true
     }
@@ -445,7 +499,10 @@ class MetroTicketFlow @Inject constructor(
         }
     }
 
-    private suspend fun handleTicketArrival(service: AutoMateAccessibilityService): Boolean {
+    private suspend fun handleTicketArrival(
+        service: AutoMateAccessibilityService,
+        tripType: String
+    ): Boolean {
         Log.i(TAG, "Waiting for ticket arrival in chat...")
         val start = System.currentTimeMillis()
         var downloadClicked = false
@@ -460,7 +517,8 @@ class MetroTicketFlow @Inject constructor(
                 val root = service.rootInActiveWindow
                 val pkg = root?.packageName?.toString() ?: ""
                 if (pkg != MetroTicketProfile.WHATSAPP_PACKAGE || screenText.contains("Gate Entry", ignoreCase = true)) {
-                    Log.i(TAG, "Ticket viewer already visible on screen!")
+                    Log.i(TAG, "Ticket viewer already visible on screen! Capturing QR codes...")
+                    captureTicketImages(service, tripType)
                     return true
                 }
             }
@@ -475,8 +533,9 @@ class MetroTicketFlow @Inject constructor(
                 val ok = service.clickNodeRobustly(viewTicketBtn)
                 if (ok) {
                     Log.i(TAG, "Clicked View eTicket button!")
-                    delay(1200)
+                    delay(1500)
                     dismissSecuritySheet(service)
+                    captureTicketImages(service, tripType)
                     return true
                 }
             }
@@ -502,7 +561,8 @@ class MetroTicketFlow @Inject constructor(
                     val ok = service.clickNodeRobustly(thumb)
                     if (ok) {
                         Log.i(TAG, "Opened full-screen QR code image!")
-                        delay(1000)
+                        delay(1200)
+                        captureTicketImages(service, tripType)
                         return true
                     }
                 }
@@ -518,6 +578,168 @@ class MetroTicketFlow @Inject constructor(
             delay(150)
         }
         return false
+    }
+
+    private suspend fun captureTicketImages(service: AutoMateAccessibilityService, tripType: String) {
+        delay(800)
+        dismissSecuritySheet(service)
+
+        // Capture Outward QR Code
+        val outwardBmp = service.captureScreenBitmap()
+        if (outwardBmp != null) {
+            saveTicketBitmap(outwardBmp, isReturn = false)
+        }
+
+        // If tripType is Return, try to capture Return QR Code as well
+        if (tripType.equals("Return", ignoreCase = true)) {
+            val returnTab = service.findNodeByText("Return", exact = false)
+                ?: service.findNodeByTextContentDescription("Return")
+            if (returnTab != null && service.clickNodeRobustly(returnTab)) {
+                Log.i(TAG, "Clicked Return tab on ticket to capture return QR code")
+                delay(1000)
+                val returnBmp = service.captureScreenBitmap()
+                if (returnBmp != null) {
+                    saveTicketBitmap(returnBmp, isReturn = true)
+                }
+                // Switch back to Outward tab
+                val outwardTab = service.findNodeByText("Outward", exact = false)
+                    ?: service.findNodeByTextContentDescription("Outward")
+                if (outwardTab != null) {
+                    service.clickNodeRobustly(outwardTab)
+                    delay(500)
+                }
+            } else {
+                if (outwardBmp != null) {
+                    saveTicketBitmap(outwardBmp, isReturn = true)
+                }
+            }
+        }
+    }
+
+    private fun saveTicketBitmap(bitmap: Bitmap, isReturn: Boolean) {
+        val fileName = if (isReturn) "metro_return_qr.png" else "metro_outward_qr.png"
+        val file = File(context.filesDir, fileName)
+        try {
+            FileOutputStream(file).use { out ->
+                bitmap.compress(Bitmap.CompressFormat.PNG, 95, out)
+            }
+            Log.i(TAG, "Saved ticket QR bitmap to ${file.absolutePath} (return=$isReturn)")
+            scope.launch {
+                if (isReturn) {
+                    variableStore.setReturnTicketReady(true)
+                } else {
+                    variableStore.setOutwardTicketReady(true)
+                }
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to save ticket QR bitmap", e)
+        }
+    }
+
+    fun isReturnTicketReady(): Boolean {
+        return File(context.filesDir, "metro_return_qr.png").exists()
+    }
+
+    fun isOutwardTicketReady(): Boolean {
+        return File(context.filesDir, "metro_outward_qr.png").exists()
+    }
+
+    fun showOutwardTicketOnWatch() {
+        showTicketOnWatch(isReturn = false)
+    }
+
+    fun showReturnTicketOnWatch() {
+        showTicketOnWatch(isReturn = true)
+    }
+
+    fun showTicketOnWatch(isReturn: Boolean) {
+        val fileName = if (isReturn) "metro_return_qr.png" else "metro_outward_qr.png"
+        val file = File(context.filesDir, fileName)
+        val bitmap = if (file.exists()) BitmapFactory.decodeFile(file.absolutePath) else null
+
+        val title = if (isReturn) "🚇 Return Ticket: Azad Nagar → Andheri" else "🚇 Outward Ticket: Andheri → Azad Nagar"
+        val subtitle = if (isReturn) "Azad Nagar ➔ Andheri • Gate Scan Ready" else "Andheri ➔ Azad Nagar • Gate Scan Ready"
+        val notifId = if (isReturn) 9902 else 9901
+
+        val intent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            context, notifId, intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val builder = NotificationCompat.Builder(context, AutoMateApp.CHANNEL_METRO_TICKET)
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle(title)
+            .setContentText(subtitle)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setContentIntent(pendingIntent)
+            .setAutoCancel(false)
+            .setOngoing(true)
+
+        if (bitmap != null) {
+            builder.setLargeIcon(bitmap)
+            builder.setStyle(
+                NotificationCompat.BigPictureStyle()
+                    .bigPicture(bitmap)
+                    .bigLargeIcon(null as Bitmap?)
+                    .setSummaryText(subtitle)
+            )
+        }
+
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        manager.notify(notifId, builder.build())
+
+        acquireWakeLock()
+        speaker.speak(if (isReturn) "Your return metro ticket is ready on your watch" else "Your outward metro ticket is ready on your watch")
+
+        // Also push notification summary to Telegram bot 868003810 for NoiseFit watch sync
+        pushWatchTelegramCard("$title: $subtitle")
+    }
+
+    private fun checkNearStation(): Boolean {
+        return try {
+            val lm = context.getSystemService(Context.LOCATION_SERVICE) as android.location.LocationManager
+            val loc = lm.getLastKnownLocation(android.location.LocationManager.GPS_PROVIDER)
+                ?: lm.getLastKnownLocation(android.location.LocationManager.NETWORK_PROVIDER)
+            if (loc != null) {
+                val results = FloatArray(1)
+                android.location.Location.distanceBetween(loc.latitude, loc.longitude, 19.1197, 72.8468, results)
+                results[0] <= 1200f
+            } else {
+                true // Default to true so ticket shows
+            }
+        } catch (e: Exception) {
+            true
+        }
+    }
+
+    private fun pushWatchTelegramCard(message: String) {
+        scope.launch(Dispatchers.IO) {
+            try {
+                val url = "https://beehive-relay.ignite-bca.workers.dev/api/watch"
+                val jsonBody = org.json.JSONObject().apply {
+                    put("title", "Metro Ticket")
+                    put("text", message)
+                    put("chat_id", "868003810")
+                }
+                val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+                conn.requestMethod = "POST"
+                conn.setRequestProperty("Content-Type", "application/json")
+                conn.doOutput = true
+                conn.connectTimeout = 5000
+                conn.readTimeout = 5000
+                conn.outputStream.use { os ->
+                    os.write(jsonBody.toString().toByteArray())
+                }
+                val code = conn.responseCode
+                Log.d(TAG, "Pushed ticket watch card to relay: $code")
+            } catch (e: Exception) {
+                Log.d(TAG, "Watch relay notification push skipped: ${e.message}")
+            }
+        }
     }
 
     private suspend fun waitForTextAndClickLatest(

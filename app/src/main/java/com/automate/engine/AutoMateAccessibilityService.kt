@@ -75,8 +75,7 @@ class AutoMateAccessibilityService : AccessibilityService() {
         instance = null
         lastUnboundAtMs = System.currentTimeMillis()
         scope.cancel()
-        Log.w(TAG, "AutoMate Accessibility Service unbound! Requesting rebind...")
-        KeepAliveService.rebindAccessibility(this)
+        Log.i(TAG, "AutoMate Accessibility Service unbound")
         return true // Return true to receive onRebind
     }
 
@@ -93,6 +92,10 @@ class AutoMateAccessibilityService : AccessibilityService() {
 
     fun removeEventListener(listener: EventListener) {
         eventListeners.remove(listener)
+    }
+
+    suspend fun captureScreenBitmap(): android.graphics.Bitmap? {
+        return Companion.captureScreenBitmap(this)
     }
 
     // === UI Element Finding (scoped to package) ===
@@ -1419,102 +1422,60 @@ class AutoMateAccessibilityService : AccessibilityService() {
         val isBound: Boolean get() = instance != null
 
         /**
-         * Forces the framework to re-bind an accessibility service that is still listed
-         * as enabled but is no longer bound.
-         *
-         * Why this exists: MIUI/HyperOS (and aggressive battery managers) silently drop
-         * the binding while leaving `enabled_accessibility_services` untouched. The app
-         * then looks enabled, yet every tap fails until the user walks through the
-         * Accessibility settings dialog again. Writing the same value back is a no-op for
-         * the framework, so the component is briefly removed and re-added. Other enabled
-         * services are preserved.
-         *
-         * Needs WRITE_SECURE_SETTINGS (granted once over adb:
-         * `adb shell pm grant com.automate android.permission.WRITE_SECURE_SETTINGS`).
+         * Neutralized: accessibility mutation is disabled to eliminate screen jitter / UI dancing.
+         * AutoMate uses Direct SOAP API for punching and does not require constant rebind cycles.
          */
         fun forceRebind(context: Context): Boolean {
-            val componentName = ComponentName(context, AutoMateAccessibilityService::class.java)
-            val component = componentName.flattenToShortString()
-            val resolver = context.contentResolver
-
-            fun entries(): List<String> = try {
-                (Settings.Secure.getString(
-                    resolver,
-                    Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-                ) ?: "").split(':').map { it.trim() }.filter { it.isNotEmpty() }
-            } catch (e: SecurityException) {
-                Log.w(TAG, "forceRebind: cannot read accessibility settings", e)
-                emptyList()
-            }
-
-            fun listed(): Boolean = entries().any {
-                it.equals(component, ignoreCase = true) ||
-                    it.equals(componentName.flattenToString(), ignoreCase = true)
-            }
-
-            fun waitFor(condition: () -> Boolean, timeoutMs: Long): Boolean {
-                val deadline = System.currentTimeMillis() + timeoutMs
-                while (System.currentTimeMillis() < deadline) {
-                    if (condition()) return true
-                    Thread.sleep(100)
-                }
-                return condition()
-            }
-
-            // A service the framework has marked as "crashed" (MIUI killed the process,
-            // or the service threw) is never re-bound while it stays in the enabled
-            // list — not even after a reboot. Writing the same value back is a no-op.
-            // Only a real off/on cycle clears that state, so: remove, wait until the
-            // removal is observed, pause, re-add, then wait for an actual binding.
-            repeat(3) { attempt ->
-                try {
-                    val others = entries().filterNot {
-                        it.equals(component, ignoreCase = true) ||
-                            it.equals(componentName.flattenToString(), ignoreCase = true)
-                    }
-                    Settings.Secure.putString(
-                        resolver,
-                        Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
-                        others.joinToString(":")
-                    )
-                    waitFor({ !listed() }, 2_000)
-                    Thread.sleep(400L + 800L * attempt)
-                    Settings.Secure.putString(
-                        resolver,
-                        Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
-                        (others + component).joinToString(":")
-                    )
-                    Settings.Secure.putInt(
-                        resolver,
-                        Settings.Secure.ACCESSIBILITY_ENABLED,
-                        1
-                    )
-                    Log.i(TAG, "forceRebind: attempt ${attempt + 1} toggled, waiting for bind")
-                    if (waitFor({ instance != null }, 5_000)) {
-                        Log.i(TAG, "forceRebind: bound on attempt ${attempt + 1}")
-                        return true
-                    }
-                    Log.w(TAG, "forceRebind: attempt ${attempt + 1} did not bind")
-                    Thread.sleep(1_000L * (attempt + 1))
-                } catch (e: SecurityException) {
-                    Log.w(TAG, "forceRebind: WRITE_SECURE_SETTINGS not granted", e)
-                    return false
-                } catch (e: Exception) {
-                    Log.w(TAG, "forceRebind attempt ${attempt + 1} failed", e)
-                }
-            }
+            Log.d(TAG, "forceRebind called - no-op (accessibility mutation disabled to prevent UI jitter)")
             return instance != null
         }
 
         /**
-         * Kicks the service back to life when it is enabled but not bound.
-         * Returns the live instance when one is already available.
+         * Returns the live instance when one is available, without forcing rebind cycles.
          */
         fun ensureBound(context: Context): AutoMateAccessibilityService? {
-            instance?.let { return it }
-            forceRebind(context)
             return instance
         }
+
+        /**
+         * Captures screen bitmap natively via AccessibilityService.takeScreenshot (Android 11+).
+         */
+        suspend fun captureScreenBitmap(service: AutoMateAccessibilityService): android.graphics.Bitmap? =
+            kotlinx.coroutines.suspendCancellableCoroutine { cont ->
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                    try {
+                        service.takeScreenshot(
+                            android.view.Display.DEFAULT_DISPLAY,
+                            java.util.concurrent.Executors.newSingleThreadExecutor(),
+                            object : TakeScreenshotCallback {
+                                override fun onSuccess(screenshot: ScreenshotResult) {
+                                    try {
+                                        val buffer = screenshot.hardwareBuffer
+                                        val colorSpace = screenshot.colorSpace
+                                        val bmp = android.graphics.Bitmap.wrapHardwareBuffer(buffer, colorSpace)
+                                            ?.copy(android.graphics.Bitmap.Config.ARGB_8888, false)
+                                        buffer.close()
+                                        if (cont.isActive) cont.resume(bmp) { _, _, _ -> }
+                                    } catch (e: Exception) {
+                                        Log.w(TAG, "Failed to wrap screenshot hardware buffer", e)
+                                        if (cont.isActive) cont.resume(null) { _, _, _ -> }
+                                    }
+                                }
+
+                                override fun onFailure(errorCode: Int) {
+                                    Log.w(TAG, "takeScreenshot failed: $errorCode")
+                                    if (cont.isActive) cont.resume(null) { _, _, _ -> }
+                                }
+                            }
+                        )
+                    } catch (e: Exception) {
+                        Log.w(TAG, "takeScreenshot exception", e)
+                        if (cont.isActive) cont.resume(null) { _, _, _ -> }
+                    }
+                } else {
+                    if (cont.isActive) cont.resume(null) { _, _, _ -> }
+                }
+            }
 
         /**
          * Whether [packageName] currently owns a window, checked without needing a bound

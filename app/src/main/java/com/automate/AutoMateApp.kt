@@ -29,7 +29,8 @@ class AutoMateApp : Application() {
         createNotificationChannels()
         initDefaultPrefs()
         requestBatteryOptimization()
-        AccessibilityJobService.schedule(this)
+        com.automate.engine.AccessibilityJobService.cancel(this)
+        com.automate.engine.AccessibilityWatchdogWorker.cancel(this)
         restoreLocationAutomation()
         syncPipelinePrefs()
         com.automate.engine.MorningPromptScheduler.scheduleNext(this)
@@ -167,8 +168,18 @@ class AutoMateApp : Application() {
             setShowBadge(false)
         }
 
+        val metroTicket = NotificationChannel(
+            CHANNEL_METRO_TICKET,
+            "Metro Ticket & Watch",
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = "Metro tickets and QR code for scanning and Noise Halo Smartwatch"
+            enableVibration(true)
+            setShowBadge(true)
+        }
+
         manager.createNotificationChannels(
-            listOf(morningPrompt, taskStatus, locationAlert, keepAlive)
+            listOf(morningPrompt, taskStatus, locationAlert, keepAlive, metroTicket)
         )
     }
 
@@ -178,5 +189,6 @@ class AutoMateApp : Application() {
         const val CHANNEL_TASK_STATUS = "task_status"
         const val CHANNEL_LOCATION_ALERT = "location_alert"
         const val CHANNEL_KEEP_ALIVE = "keep_alive"
+        const val CHANNEL_METRO_TICKET = "metro_ticket"
     }
 }

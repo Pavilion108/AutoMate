@@ -23,6 +23,8 @@ class GeofenceBroadcastReceiver : BroadcastReceiver() {
     @Inject lateinit var variableStore: VariableStore
     @Inject lateinit var triggerManager: TriggerManager
     @Inject lateinit var beehiveMobileClient: com.automate.network.BeehiveMobileClient
+    @Inject lateinit var metroTicketFlow: com.automate.profiles.metro.MetroTicketFlow
+    @Inject lateinit var briefingSpeaker: com.automate.voice.BriefingSpeaker
 
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
@@ -95,8 +97,22 @@ class GeofenceBroadcastReceiver : BroadcastReceiver() {
             "TEST_SPEAK" -> {
                 val text = intent.getStringExtra("text")
                     ?: "AutoMate voice test. One, two, three. This is the male briefing voice."
-                Log.i(TAG, "Test speak requested")
+                val rate = intent.getFloatExtra("rate", -1f)
+                if (rate > 0f) {
+                    briefingSpeaker.setSpeechRate(rate)
+                }
+                Log.i(TAG, "Test speak requested (rate=$rate)")
                 taskRunner.speakTest(text)
+            }
+
+            // Diagnostic: play morning briefing announcement with real calendar regularization
+            "TEST_MORNING_BRIEFING" -> {
+                val rate = intent.getFloatExtra("rate", -1f)
+                if (rate > 0f) {
+                    briefingSpeaker.setSpeechRate(rate)
+                }
+                Log.i(TAG, "Test morning briefing requested (rate=$rate)")
+                scope.launch { taskRunner.announceMorningPromptWithBriefing() }
             }
 
             // Checkout watch window: restart the foreground GPS service an hour
@@ -194,6 +210,18 @@ class GeofenceBroadcastReceiver : BroadcastReceiver() {
             "START_METRO_TICKET" -> {
                 Log.i(TAG, "Test mode: starting metro ticket booking flow")
                 taskRunner.startMetroTicketFlow()
+            }
+
+            // Manual test: show outward ticket on watch
+            "SHOW_OUTWARD_TICKET" -> {
+                Log.i(TAG, "Test mode: showing outward ticket on watch")
+                metroTicketFlow.showOutwardTicketOnWatch()
+            }
+
+            // Manual test: show return ticket on watch
+            "SHOW_RETURN_TICKET" -> {
+                Log.i(TAG, "Test mode: showing return ticket on watch")
+                metroTicketFlow.showReturnTicketOnWatch()
             }
 
             // Headless Beehive attendance tests

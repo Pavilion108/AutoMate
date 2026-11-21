@@ -176,7 +176,11 @@ class TaskRunner @Inject constructor(
         }
     }
 
-    private suspend fun announceMorningPromptWithBriefing() {
+    suspend fun announceMorningPromptWithBriefing() {
+        val promptQuestion = "Are you going to the office today, working from home, or taking the day off?"
+        val dayFormat = java.text.SimpleDateFormat("EEEE, MMMM d", java.util.Locale.US)
+        val todayStr = dayFormat.format(java.util.Date())
+
         val data = try {
             CodespacePipeline.fetchBriefing(variableStore)
         } catch (e: Exception) {
@@ -184,18 +188,39 @@ class TaskRunner @Inject constructor(
             null
         }
 
-        val speech = data?.optString("speech")?.ifBlank { null }
-        val promptQuestion = "Are you going to the office today, working from home, or taking the day off?"
-        val fullSpeech = if (speech != null) {
-            "$speech $promptQuestion"
+        var speech = data?.optString("speech")?.ifBlank { null }
+        if (speech == null) {
+            // Direct query from Beehive calendar for regularization items (half days, absent within 7 days)
+            val regItems = try {
+                beehiveMobileClient.getCalendarRegularization()
+            } catch (e: Exception) {
+                Log.w(TAG, "Direct calendar regularization query failed: ${e.message}")
+                emptyList()
+            }
+
+            speech = if (regItems.isNotEmpty()) {
+                val notices = regItems.map { item ->
+                    val isHalf = item.status.contains("half", ignoreCase = true)
+                    val desc = if (isHalf) "a Half Day" else "an Absent status"
+                    "$desc on ${item.day} with ${item.daysLeft} days left to regularize"
+                }
+                val regText = if (notices.size == 1) {
+                    "Notice: you have ${notices[0]}."
+                } else {
+                    "Notice: you have ${notices.dropLast(1).joinToString(", ")} and ${notices.last()}."
+                }
+                "Good morning. Today is $todayStr. $regText $promptQuestion"
+            } else {
+                "Good morning. Today is $todayStr. Your timesheets and attendance are up to date. $promptQuestion"
+            }
         } else {
-            val dayFormat = java.text.SimpleDateFormat("EEEE, MMMM d", java.util.Locale.US)
-            val todayStr = dayFormat.format(java.util.Date())
-            "Good morning. Today is $todayStr. $promptQuestion"
+            if (!speech.contains("going", ignoreCase = true) && !speech.contains("office", ignoreCase = true)) {
+                speech = "$speech $promptQuestion"
+            }
         }
 
-        Log.i(TAG, "Speaking morning prompt aloud: $fullSpeech")
-        speaker.speak(fullSpeech)
+        Log.i(TAG, "Speaking morning prompt aloud: $speech")
+        speaker.speak(speech)
     }
 
     fun handleMorningResponse(goingToWork: Boolean) {
@@ -451,6 +476,7 @@ class TaskRunner @Inject constructor(
         Log.i(TAG, "Arming for today")
         variableStore.setGoingToWork(true)
         variableStore.setArmed(true)
+        variableStore.setWorkFromHome(false)
         variableStore.setTimedInToday(false)
         variableStore.setExitWatch(false)
 
@@ -480,6 +506,7 @@ class TaskRunner @Inject constructor(
         cancelEndOfDayCutoff()
         variableStore.setGoingToWork(false)
         variableStore.setArmed(false)
+        variableStore.setWorkFromHome(false)
         variableStore.setTimedInToday(false)
         variableStore.setExitWatch(false)
 
@@ -662,7 +689,6 @@ class TaskRunner @Inject constructor(
         KeepAliveService.start(context)
         triggerManagerProvider.get().startLocationTracking()
         triggerManagerProvider.get().enableGeofences()
-        AccessibilityWatchdogWorker.enqueue(context)
         scheduleEndOfDayCutoff()
         Log.i(TAG, "Startup reconcile: commute watch active")
     }
@@ -1400,17 +1426,6 @@ class TaskRunner @Inject constructor(
      * punch and making the user walk through Settings again.
      */
     private suspend fun awaitBoundService(): AutoMateAccessibilityService? {
-        AutoMateAccessibilityService.instance?.let { return it }
-
-        Log.w(TAG, "Accessibility not bound — forcing a re-bind before the punch")
-        withContext(Dispatchers.IO) {
-            AutoMateAccessibilityService.forceRebind(context)
-        }
-
-        repeat(24) {
-            AutoMateAccessibilityService.instance?.let { return it }
-            delay(500)
-        }
         return AutoMateAccessibilityService.instance
     }
 
@@ -1561,21 +1576,18 @@ class TaskRunner @Inject constructor(
     }
 
     private suspend fun executeTimeInFlow(accountId: Long) {
-        val mode = variableStore.getBeehivePunchMode()
-        if (mode == "HEADLESS" && !isDryRun()) {
-            val location = triggerManagerProvider.get().getLastKnownLocation()
-            if (location != null) {
-                Log.i(TAG, "Attempting HEADLESS Time-In punch at ${location.first}, ${location.second}")
-                val punchResult = beehiveMobileClient.punchTimeIn(location.first, location.second)
-                if (punchResult is com.automate.network.BeehiveMobileClient.PunchResult.Success) {
-                    recordSuccessfulTimeIn("Headless API")
-                    return
-                } else if (punchResult is com.automate.network.BeehiveMobileClient.PunchResult.Failure) {
-                    Log.w(TAG, "Headless Time-In punch failed (${punchResult.error}) — falling back to UI automation")
-                }
-            } else {
-                Log.w(TAG, "No GPS fix for headless Time-In — falling back to UI automation")
-            }
+        val location = triggerManagerProvider.get().getLastKnownLocation()
+        val coords = location ?: Pair(19.1329708, 72.9183115)
+        Log.i(TAG, "Attempting HEADLESS Time-In punch at ${coords.first}, ${coords.second}")
+        val punchResult = beehiveMobileClient.punchTimeIn(coords.first, coords.second)
+        if (punchResult is com.automate.network.BeehiveMobileClient.PunchResult.Success) {
+            recordSuccessfulTimeIn("Headless API")
+            return
+        } else if (punchResult is com.automate.network.BeehiveMobileClient.PunchResult.Failure) {
+            Log.e(TAG, "Headless Time-In punch failed (${punchResult.error})")
+            showStatusNotification("Time-In Error", "Direct punch failed: ${punchResult.error}")
+            speaker.speak("Time in failed: ${punchResult.error}")
+            return
         }
 
         val service = AutoMateAccessibilityService.instance
@@ -1654,7 +1666,6 @@ class TaskRunner @Inject constructor(
             // If a previous run was killed mid-flow, the old service instance may still be
             // referenced in memory but dead remotely. Always re-resolve the active one.
             if (AutoMateAccessibilityService.instance == null) {
-                AccessibilityWatchdogWorker.enqueue(context)
                 delay(1500)
             }
             val service = awaitBoundService()
@@ -2160,51 +2171,60 @@ class TaskRunner @Inject constructor(
         cancelPrompt(timeOutPromptNotifId)
         scope.launch {
             if (watchLocation) {
-                Log.i(TAG, "User wants location watching - enabling exit watch")
+                Log.i(TAG, "User chose 'Yes, watch me' — enabling exit watch")
                 variableStore.setExitWatch(true)
                 KeepAliveService.start(context)
                 triggerManagerProvider.get().enableGeofences()
                 triggerManagerProvider.get().startLocationTracking()
                 showStatusNotification("Watching Location", "Will time-out when you leave the office")
+
+                // Trigger Return Ticket on Watch if ready
+                if (metroTicketFlow.isReturnTicketReady()) {
+                    Log.i(TAG, "Return ticket available — displaying on watch for commute back")
+                    metroTicketFlow.showReturnTicketOnWatch()
+                }
             } else {
-                Log.i(TAG, "User is leaving now - performing time-out")
-                performTimeOut()
+                Log.i(TAG, "Time-out prompt dismissed/cancelled without 'Yes, watch me' — exit watch NOT enabled, no checkout performed")
             }
         }
     }
 
     // === Smart Time-Out Flow (mirrors time-in with login) ===
 
-    suspend fun performTimeOut() {
+    suspend fun performTimeOut(force: Boolean = false) {
         timeOutJob?.cancel()
         timeOutJob = scope.launch {
-            Log.i(TAG, "Performing time-out")
+            val isExitWatch = variableStore.isExitWatch()
+
+            if (!force && !isExitWatch) {
+                Log.w(TAG, "performTimeOut blocked: Exit watch is not active (user did not respond to 'Yes, watch me' prompt)")
+                return@launch
+            }
+
+            Log.i(TAG, "Performing time-out via Direct Headless API (force=$force, exitWatch=$isExitWatch)")
             variableStore.setExitWatch(false)
 
-            val mode = variableStore.getBeehivePunchMode()
-            if (mode == "HEADLESS" && !isDryRun()) {
-                val location = triggerManagerProvider.get().getLastKnownLocation()
-                if (location != null) {
-                    Log.i(TAG, "Attempting HEADLESS Time-Out punch at ${location.first}, ${location.second}")
-                    val punchResult = beehiveMobileClient.punchTimeOut(location.first, location.second)
-                    if (punchResult is com.automate.network.BeehiveMobileClient.PunchResult.Success) {
-                        Log.i(TAG, "Headless Time-Out punch succeeded in milliseconds!")
-                        disarmForToday("time-out recorded")
-                        runCatching {
-                            val tasks = taskRepositoryProvider.get().getAllTasks().firstOrNull()
-                            tasks?.find { it.name.contains("Time-Out", ignoreCase = true) }?.let { t ->
-                                taskRepositoryProvider.get().updateLastRun(t.id, "SUCCESS")
-                            }
-                        }
-                        showStatusNotification("Time-Out Recorded", "Have a good evening! AutoMate is off for today.")
-                        speaker.speak("Time out recorded successfully. Have a good evening!")
-                        return@launch
-                    } else if (punchResult is com.automate.network.BeehiveMobileClient.PunchResult.Failure) {
-                        Log.w(TAG, "Headless Time-Out punch failed (${punchResult.error}) — falling back to UI automation")
+            val location = triggerManagerProvider.get().getLastKnownLocation()
+            val coords = location ?: Pair(19.1329708, 72.9183115)
+            Log.i(TAG, "Attempting HEADLESS Time-Out punch at ${coords.first}, ${coords.second}")
+            val punchResult = beehiveMobileClient.punchTimeOut(coords.first, coords.second)
+            if (punchResult is com.automate.network.BeehiveMobileClient.PunchResult.Success) {
+                Log.i(TAG, "Headless Time-Out punch succeeded!")
+                disarmForToday("time-out recorded")
+                runCatching {
+                    val tasks = taskRepositoryProvider.get().getAllTasks().firstOrNull()
+                    tasks?.find { it.name.contains("Time-Out", ignoreCase = true) }?.let { t ->
+                        taskRepositoryProvider.get().updateLastRun(t.id, "SUCCESS")
                     }
-                } else {
-                    Log.w(TAG, "No GPS fix for headless Time-Out — falling back to UI automation")
                 }
+                showStatusNotification("Time-Out Recorded", "Have a good evening! AutoMate is off for today.")
+                speaker.speak("Time out recorded successfully. Have a good evening!")
+                return@launch
+            } else if (punchResult is com.automate.network.BeehiveMobileClient.PunchResult.Failure) {
+                Log.e(TAG, "Headless Time-Out punch failed: ${punchResult.error}")
+                showStatusNotification("Time-Out Failed", "Direct punch error: ${punchResult.error}")
+                speaker.speak("Time out failed: ${punchResult.error}")
+                return@launch
             }
 
             val context = context

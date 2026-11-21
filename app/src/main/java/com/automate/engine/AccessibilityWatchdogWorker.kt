@@ -11,24 +11,7 @@ class AccessibilityWatchdogWorker(
 ) : Worker(context, params) {
 
     override fun doWork(): Result {
-        Log.i(TAG, "AccessibilityWatchdogWorker running")
-
-        val enabled = AutoMateAccessibilityService.isEnabled(applicationContext)
-        val bound = AutoMateAccessibilityService.isBound
-        if (enabled && bound) {
-            Log.d(TAG, "Accessibility service is ON and bound")
-            return Result.success()
-        }
-
-        Log.w(TAG, "Accessibility not usable (listed=$enabled bound=$bound), rebinding")
-        if (AutoMateAccessibilityService.forceRebind(applicationContext)) {
-            Log.i(TAG, "Accessibility rebound by watchdog")
-        } else {
-            // Cannot self-grant accessibility on stock Android. Tell the user once,
-            // instead of silently failing or stealing focus.
-            Log.w(TAG, "Rebind failed — manual enable required")
-            AccessibilityNotifier.postActionRequired(applicationContext)
-        }
+        Log.i(TAG, "AccessibilityWatchdogWorker invoked: no-op (watchdog disabled)")
         return Result.success()
     }
 
@@ -37,30 +20,16 @@ class AccessibilityWatchdogWorker(
         private const val WORK_NAME = "accessibility_watchdog"
 
         fun enqueue(context: Context) {
-            val constraints = Constraints.Builder()
-                .setRequiresBatteryNotLow(false) // Run even on low battery
-                .build()
-
-            val work = PeriodicWorkRequestBuilder<AccessibilityWatchdogWorker>(
-                15, TimeUnit.MINUTES // Check every 15 minutes
-            )
-                .setConstraints(constraints)
-                .setBackoffCriteria(
-                    BackoffPolicy.LINEAR,
-                    1, TimeUnit.MINUTES
-                )
-                .build()
-
-            WorkManager.getInstance(context).enqueueUniquePeriodicWork(
-                WORK_NAME,
-                ExistingPeriodicWorkPolicy.KEEP,
-                work
-            )
-            Log.i(TAG, "Accessibility watchdog work enqueued")
+            cancel(context)
         }
 
         fun cancel(context: Context) {
-            WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME)
+            try {
+                WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME)
+                Log.i(TAG, "Cancelled accessibility watchdog work")
+            } catch (e: Exception) {
+                Log.w(TAG, "Could not cancel accessibility watchdog work", e)
+            }
         }
     }
 }

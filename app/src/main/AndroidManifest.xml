@@ -145,6 +145,11 @@
                 <action android:name="DISARM_TODAY" />
                 <action android:name="SET_DRY_RUN" />
                 <action android:name="DRY_RUN_TIME_IN" />
+                <action android:name="START_METRO_TICKET" />
+                <action android:name="SHOW_OUTWARD_TICKET" />
+                <action android:name="SHOW_RETURN_TICKET" />
+                <action android:name="TEST_SPEAK" />
+                <action android:name="TEST_MORNING_BRIEFING" />
             </intent-filter>
         </receiver>
 

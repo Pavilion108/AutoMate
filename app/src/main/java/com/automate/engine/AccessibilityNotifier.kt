@@ -33,64 +33,8 @@ object AccessibilityNotifier {
     private var lastPostedElapsedMs = android.os.SystemClock.elapsedRealtime()
 
     fun postActionRequired(context: Context) {
-        val now = android.os.SystemClock.elapsedRealtime()
-        if (now - lastPostedElapsedMs < MIN_REPOST_MS) {
-            Log.i(TAG, "Action-required notification suppressed (re-requested too soon)")
-            return
-        }
-        lastPostedElapsedMs = now
-
-        try {
-            val manager = context.getSystemService(NotificationManager::class.java) ?: return
-            manager.createNotificationChannel(
-                NotificationChannel(
-                    CHANNEL_ID,
-                    "Accessibility Action Required",
-                    NotificationManager.IMPORTANCE_HIGH
-                ).apply {
-                    description = "Alerts when AutoMate needs the Accessibility Service switched on"
-                    enableVibration(true)
-                }
-            )
-
-            /** Settings page for this specific app, so the user only has to flip one toggle. */
-            val settings = PendingIntent.getActivity(
-                context, 0,
-                Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                },
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-            val openApp = PendingIntent.getActivity(
-                context, 1,
-                Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-
-            val notification: Notification = NotificationCompat.Builder(context, CHANNEL_ID)
-                .setSmallIcon(android.R.drawable.ic_dialog_alert)
-                .setContentTitle("AutoMate needs Accessibility")
-                .setContentText("Tap to switch on AutoMate so time-in and time-out can run.")
-                .setStyle(
-                    NotificationCompat.BigTextStyle().bigText(
-                        "AutoMate cannot enable its own Accessibility Service. " +
-                            "Open Accessibility settings, choose AutoMate, and turn it on. " +
-                            "Until then, attendance automation stays idle."
-                    )
-                )
-                .setPriority(NotificationCompat.PRIORITY_HIGH)
-                .setCategory(NotificationCompat.CATEGORY_ERROR)
-                .setContentIntent(settings)
-                .addAction(0, "Open AutoMate", openApp)
-                .setAutoCancel(true)
-                .setOngoing(false)
-                .build()
-
-            manager.notify(NOTIFICATION_ID, notification)
-            Log.i(TAG, "Posted action-required notification")
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to post accessibility notification", e)
-        }
+        // Accessibility UI tapping is completely removed; do not show alerts
+        Log.d(TAG, "postActionRequired suppressed: accessibility UI tapping removed")
     }
 
     fun clear(context: Context) {

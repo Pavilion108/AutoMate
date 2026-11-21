@@ -80,15 +80,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        // Recover accessibility service if it was killed
-        if (AutoMateAccessibilityService.instance == null) {
-            val serviceEnabled = isAccessibilityServiceEnabled()
-            if (serviceEnabled) {
-                // Service is enabled in settings but not bound — system may have killed it
-                // KeepAliveService will handle rebinding, just make sure it's running
-                KeepAliveService.checkAndRebind(this)
-            }
-        }
     }
 
     private fun isAccessibilityServiceEnabled(): Boolean {

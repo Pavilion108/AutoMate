@@ -222,89 +222,11 @@ class KeepAliveService : Service() {
     // === Smart Watchdog ===
 
     private fun startWatchdog() {
-        watchdogJob = scope.launch {
-            // Check once immediately: when the framework restarts this service after a
-            // process-kill, a11y is almost always unwound too, so don't wait 10s to fix it.
-            runWatchdogPass()
-            while (isActive) {
-                delay(WATCHDOG_INTERVAL_MS)
-                runWatchdogPass()
-            }
-        }
+        // Disabled: continuous accessibility watchdog loops removed to eliminate UI dancing
     }
 
     private suspend fun runWatchdogPass() {
-        val listed = isAccessibilityServiceEnabled()
-        val bound = AutoMateAccessibilityService.isBound
-        AccessibilityNotifier.clear(this@KeepAliveService)
-
-                if (listed && !bound) {
-                    // The nasty case: the OS still lists us as enabled, but the binding
-                    // was dropped (MIUI/HyperOS does this after a while). Every tap then
-                    // fails while the settings screen happily shows "on". Toggling the
-                    // secure setting forces a re-bind, with no dialog for the user.
-                    unboundPasses++
-                    rebindAttempts = 0
-                    actionRequiredShown = false
-                    Log.w(TAG, "Accessibility listed but NOT bound (pass $unboundPasses)")
-                    if (unboundPasses >= 2) {
-                        unboundPasses = 0
-                        val kicked = withContext(Dispatchers.IO) {
-                            AutoMateAccessibilityService.forceRebind(this@KeepAliveService)
-                        }
-                        if (!kicked) tryShellRebind()
-                    }
-                } else if (!listed) {
-                    unboundPasses = 0
-                    rebindAttempts++
-                    Log.w(TAG, "Accessibility OFF (attempt $rebindAttempts)")
-
-                    // Escalation: try the API route, then the shell route, then stop.
-                    // The old code launched the Accessibility Settings activity on every
-                    // pass, which stole focus every 10s and looked like a crash loop.
-                    when {
-                        rebindAttempts <= 3 -> attemptRebind()
-                        rebindAttempts <= 8 -> {
-                            attemptRebind()
-                            tryShellRebind()
-                        }
-                        else -> {
-                            // Genuinely blocked: accessibility cannot be self-granted.
-                            // Ask the user once instead of nagging or hijacking the UI.
-                            if (!actionRequiredShown) {
-                                Log.w(TAG, "Auto-rebind impossible after $rebindAttempts attempts, notifying user")
-                                AccessibilityNotifier.postActionRequired(this@KeepAliveService)
-                                actionRequiredShown = true
-                            }
-                            rebindAttempts = 0
-                            delay(5 * 60_000L)
-                            return@runWatchdogPass
-                        }
-                    }
-
-                    // Turning the switch on is not enough: the framework may still keep
-                    // us in its crashed set. Clear that and wait for a real binding.
-                    if (!AutoMateAccessibilityService.isBound) {
-                        withContext(Dispatchers.IO) {
-                            AutoMateAccessibilityService.forceRebind(this@KeepAliveService)
-                        }
-                    }
-                    if (isAccessibilityServiceEnabled() && AutoMateAccessibilityService.isBound) {
-                        rebindAttempts = 0
-                        actionRequiredShown = false
-                        Log.i(TAG, "Accessibility re-enabled and bound")
-                    }
-                } else {
-                    if (rebindAttempts > 0 || unboundPasses > 0) {
-                        Log.i(TAG, "Accessibility healthy (bound)")
-                    }
-                    rebindAttempts = 0
-                    unboundPasses = 0
-                    actionRequiredShown = false
-                }
-
-                val manager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
-        manager.notify(NOTIFICATION_ID, buildNotification())
+        // No-op
     }
 
     // === Accessibility Detection ===
@@ -316,78 +238,11 @@ class KeepAliveService : Service() {
     // === Re-enable Strategies ===
 
     private fun attemptRebind() {
-        val serviceString = ComponentName(this, AutoMateAccessibilityService::class.java).flattenToShortString()
-
-        // Method 1: Direct Settings.Secure write (needs WRITE_SECURE_SETTINGS).
-        // Merge instead of replace: overwriting the list silently disabled every other
-        // accessibility service the user had turned on.
-        try {
-            val current = Settings.Secure.getString(
-                contentResolver,
-                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-            ) ?: ""
-            val entries = current.split(':')
-                .map { it.trim() }
-                .filter { it.isNotEmpty() }
-            val merged = if (entries.any { it.equals(serviceString, ignoreCase = true) }) {
-                entries.joinToString(":")
-            } else {
-                (entries + serviceString).joinToString(":")
-            }
-            Settings.Secure.putString(
-                contentResolver,
-                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
-                merged
-            )
-            Settings.Secure.putInt(
-                contentResolver,
-                Settings.Secure.ACCESSIBILITY_ENABLED,
-                1
-            )
-            if (isAccessibilityServiceEnabled()) {
-                Log.i(TAG, "Re-enabled via Settings.Secure")
-                return
-            }
-            Log.w(TAG, "Settings.Secure write accepted but had no effect")
-        } catch (e: SecurityException) {
-            Log.d(TAG, "WRITE_SECURE_SETTINGS not available")
-        } catch (e: Exception) {
-            Log.w(TAG, "Settings.Secure write failed", e)
-        }
-
-        // Method 2: Ask the framework to bind us. Fails while the service is switched
-        // off in Settings, which is the normal case — expected, not an error.
-        try {
-            startService(Intent(this, AutoMateAccessibilityService::class.java))
-            Log.d(TAG, "Requested direct service start")
-        } catch (e: Exception) {
-            Log.d(TAG, "Direct service start failed (expected if disabled)")
-        }
-
-        // Deliberately no startActivity() here. Launching Accessibility Settings from a
-        // background service is what made AutoMate appear to hijack the screen.
+        // No-op: do not mutate Settings.Secure
     }
 
     private fun tryShellRebind() {
-        val serviceString = ComponentName(this, AutoMateAccessibilityService::class.java).flattenToShortString()
-
-        try {
-            val process = Runtime.getRuntime().exec(arrayOf(
-                "settings", "put", "secure", "enabled_accessibility_services", serviceString
-            ))
-            val exitCode = process.waitFor()
-            Runtime.getRuntime().exec(arrayOf(
-                "settings", "put", "secure", "accessibility_enabled", "1"
-            )).waitFor()
-            // Exit code alone is not proof; confirm against the OS.
-            if (exitCode == 0 && isAccessibilityServiceEnabled()) {
-                Log.i(TAG, "Re-enabled via shell command")
-            } else {
-                Log.w(TAG, "Shell rebind had no effect (exit=$exitCode)")
-            }
-        } catch (e: Exception) {
-            Log.d(TAG, "Shell rebind failed (expected without root)")
-        }
+        // No-op
     }
 
     private fun openAccessibilitySettings() {
@@ -449,8 +304,7 @@ class KeepAliveService : Service() {
     // === Notification ===
 
     private fun buildNotification(): Notification {
-        val accEnabled = isAccessibilityServiceEnabled() && AutoMateAccessibilityService.isBound
-        val statusText = if (accEnabled) "Active - Monitoring" else "Accessibility off/unbound - reconnecting..."
+        val statusText = "AutoMate Location Automation Active"
 
         val intent = Intent(this, MainActivity::class.java)
         val pendingIntent = PendingIntent.getActivity(
@@ -458,7 +312,6 @@ class KeepAliveService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        // If accessibility is off, make notification high priority with action button
         val builder = Notification.Builder(this, AutoMateApp.CHANNEL_KEEP_ALIVE)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .setContentTitle("AutoMate")
@@ -466,22 +319,6 @@ class KeepAliveService : Service() {
             .setContentIntent(pendingIntent)
             .setOngoing(true)
             .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
-
-        if (!accEnabled) {
-            // Add action button to open accessibility settings
-            val settingsIntent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK
-            }
-            val settingsPending = PendingIntent.getActivity(
-                this, 7778, settingsIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-            builder.addAction(
-                Notification.Action.Builder(
-                    null, "Enable Accessibility", settingsPending
-                ).build()
-            )
-        }
 
         return builder.build()
     }
@@ -556,25 +393,11 @@ class KeepAliveService : Service() {
          * start the service themselves; only armForToday() may do that.
          */
         fun rebindAccessibility(context: Context) {
-            if (!running) {
-                Log.i(TAG, "rebindAccessibility skipped: service not running (not armed)")
-                return
-            }
-            val intent = Intent(context, KeepAliveService::class.java).apply {
-                action = ACTION_REBIND_ACCESSIBILITY
-            }
-            context.startService(intent)
+            // No-op: accessibility auto-rebind disabled
         }
 
         fun checkAndRebind(context: Context) {
-            if (!running) {
-                Log.i(TAG, "checkAndRebind skipped: service not running (not armed)")
-                return
-            }
-            val intent = Intent(context, KeepAliveService::class.java).apply {
-                action = ACTION_CHECK_AND_REBIND
-            }
-            context.startService(intent)
+            // No-op: accessibility auto-rebind disabled
         }
     }
 }

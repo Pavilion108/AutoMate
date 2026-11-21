@@ -489,18 +489,23 @@ class BriefingSpeaker @Inject constructor(
 
     /** Speaks [text], interrupting anything already playing. */
     fun speak(text: String) {
-        if (text.isBlank()) return
+        val cleaned = text
+            .replace(Regex("\\.{2,}"), ".")
+            .replace(Regex(" - "), ", ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        if (cleaned.isBlank()) return
         if (!ready) {
             // Never drop speech because the engine is still starting: hold it and retry
             // the initialisation. Dropping here is why a reboot could leave the app mute.
-            pendingText = text
+            pendingText = cleaned
             Log.w(tag, "speak() before TTS ready — holding utterance")
             if (initAttempts == 0) retryInit()
             return
         }
         if (selected == null) {
             // Male-only rule: never let the engine's default (often female) voice speak.
-            pendingText = text
+            pendingText = cleaned
             if (calibrating) {
                 Log.i(tag, "Voice not calibrated yet, holding utterance")
             } else {
@@ -526,7 +531,7 @@ class BriefingSpeaker @Inject constructor(
 
             Log.i(tag, "Speaking with ${selected?.name ?: "default"} (${"%.1f".format(selectedF0)}Hz) at rate=${getSpeechRate()}")
             tts?.speak(
-                text,
+                cleaned,
                 TextToSpeech.QUEUE_FLUSH,
                 Bundle().apply {
                     putString(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, "automate")
@@ -538,7 +543,7 @@ class BriefingSpeaker @Inject constructor(
         }
     }
 
-    fun getSpeechRate(): Float = prefs.getFloat(KEY_SPEECH_RATE, 1.0f)
+    fun getSpeechRate(): Float = prefs.getFloat(KEY_SPEECH_RATE, 1.15f)
 
     fun setSpeechRate(rate: Float) {
         val clamped = rate.coerceIn(0.7f, 1.5f)
