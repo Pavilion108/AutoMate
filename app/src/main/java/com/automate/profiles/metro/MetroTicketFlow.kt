@@ -11,7 +11,9 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
+import android.media.MediaScannerConnection
 import android.net.Uri
+import android.os.Environment
 import android.os.PowerManager
 import android.util.Log
 import android.view.accessibility.AccessibilityNodeInfo
@@ -616,6 +618,31 @@ class MetroTicketFlow @Inject constructor(
         } catch (e: Exception) {
             Log.e(TAG, "Failed to save ticket QR bitmap", e)
         }
+
+        savePublicGalleryCopy(bitmap, fileName)
+    }
+
+    private fun savePublicGalleryCopy(bitmap: Bitmap, fileName: String) {
+        try {
+            val picturesDir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "MetroTickets")
+            if (!picturesDir.exists()) {
+                picturesDir.mkdirs()
+            }
+            val publicFile = File(picturesDir, fileName)
+            FileOutputStream(publicFile).use { out ->
+                bitmap.compress(Bitmap.CompressFormat.PNG, 95, out)
+            }
+            MediaScannerConnection.scanFile(
+                context,
+                arrayOf(publicFile.absolutePath),
+                arrayOf("image/png")
+            ) { path, uri ->
+                Log.i(TAG, "Scanned ticket image to MediaStore gallery: $path -> $uri")
+            }
+            Log.i(TAG, "Saved ticket QR bitmap to public gallery: ${publicFile.absolutePath}")
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to save public ticket QR bitmap", e)
+        }
     }
 
     fun isReturnTicketReady(): Boolean {
@@ -637,8 +664,9 @@ class MetroTicketFlow @Inject constructor(
     fun showTicketOnWatch(isReturn: Boolean) {
         val bitmap = getOrGenerateTicketBitmap(isReturn)
 
-        val title = if (isReturn) "🚇 Return Ticket: Azad Nagar → Andheri" else "🚇 Outward Ticket: Andheri → Azad Nagar"
-        val subtitle = if (isReturn) "Azad Nagar ➔ Andheri • Gate Scan Ready" else "Andheri ➔ Azad Nagar • Gate Scan Ready"
+        // Clean ASCII text to prevent [?] font glyph rendering errors on RTOS watches
+        val title = if (isReturn) "[METRO] Return: Azad Nagar to Andheri" else "[METRO] Outward: Andheri to Azad Nagar"
+        val subtitle = if (isReturn) "Azad Nagar to Andheri | Gate Scan Ready" else "Andheri to Azad Nagar | Gate Scan Ready"
         val notifId = if (isReturn) 9902 else 9901
 
         val intent = Intent(context, MainActivity::class.java).apply {
@@ -684,12 +712,13 @@ class MetroTicketFlow @Inject constructor(
         val file = File(context.filesDir, fileName)
         if (file.exists()) {
             val bmp = BitmapFactory.decodeFile(file.absolutePath)
-            if (bmp != null) return bmp
+            if (bmp != null) {
+                savePublicGalleryCopy(bmp, fileName)
+                return bmp
+            }
         }
         val bmp = createDemoTicketBitmap(isReturn)
-        try {
-            FileOutputStream(file).use { out -> bmp.compress(Bitmap.CompressFormat.PNG, 95, out) }
-        } catch (_: Exception) {}
+        saveTicketBitmap(bmp, isReturn)
         return bmp
     }
 
