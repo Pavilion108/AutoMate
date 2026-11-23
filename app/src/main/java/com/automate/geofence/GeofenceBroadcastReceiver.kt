@@ -166,22 +166,6 @@ class GeofenceBroadcastReceiver : BroadcastReceiver() {
                 triggerManager.closeNearbyMap()
             }
 
-            // Tap-point calibration: user taps the real button on Beehive's dashboard
-            // and the exact coordinates are stored for every future time-in/out tap.
-            "CALIBRATE_TIME_IN" -> {
-                Log.i(TAG, "Calibration: capturing TIME IN tap point")
-                scope.launch { taskRunner.startTapCalibration("IN") }
-            }
-
-            "CALIBRATE_TIME_OUT" -> {
-                Log.i(TAG, "Calibration: capturing TIME OUT tap point")
-                scope.launch { taskRunner.startTapCalibration("OUT") }
-            }
-
-            "CANCEL_TAP_CAPTURE" -> {
-                Log.i(TAG, "Calibration capture cancelled")
-                com.automate.engine.AutoMateAccessibilityService.instance?.endTapCapture()
-            }
 
             // Manual test: trigger time-in flow directly
             "TEST_TIME_IN" -> {
@@ -350,15 +334,10 @@ class GeofenceBroadcastReceiver : BroadcastReceiver() {
                 Geofence.GEOFENCE_TRANSITION_ENTER -> {
                     val approachOnly = triggeringGeofences.all { it.requestId.startsWith("approach_") }
                     if (approachOnly) {
-                        // 1 km approach ring crossed: start GPS so the live mini-map can
-                        // open and the crossing is caught within seconds.
-                        Log.i(TAG, "Approach ring (1 km) entered — waking GPS and pre-binding accessibility")
+                        // 1 km approach ring crossed: start GPS so the crossing is caught within seconds.
+                        Log.i(TAG, "Approach ring (1 km) entered — waking GPS for accurate location fix")
                         triggerManager.startLocationTracking()
                         triggerManager.forceLocationUpdate()
-                        // Pre-flight the automation layer 1 km out: if the ROM quietly
-                        // dropped the accessibility binding, re-bind it now instead of
-                        // discovering it at the fence and delaying the punch.
-                        com.automate.engine.AutoMateAccessibilityService.ensureBound(context)
                     } else {
                         Log.i(TAG, "Entered geofence area")
                         handleGeofenceEnter(triggeringGeofences)

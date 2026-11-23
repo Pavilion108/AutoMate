@@ -15,7 +15,6 @@ import com.automate.MainActivity
 import com.automate.domain.model.GeofenceLocation
 import com.automate.domain.model.Task
 import com.automate.domain.repository.TaskRepository
-import com.automate.engine.AutoMateAccessibilityService
 import com.automate.engine.KeepAliveService
 import com.automate.engine.TaskRunner
 import com.automate.engine.VariableStore
@@ -48,7 +47,6 @@ data class FillReview(
 )
 
 data class DashboardUiState(
-    val isAccessibilityEnabled: Boolean = false,
     val isGeofenceEnabled: Boolean = false,
     val isArmed: Boolean = false,
     val tasks: List<TaskUiModel> = emptyList(),
@@ -155,7 +153,6 @@ class DashboardViewModel @Inject constructor(
                 }
 
                 DashboardUiState(
-                    isAccessibilityEnabled = true,
                     isGeofenceEnabled = locations.isNotEmpty(),
                     isArmed = isArmed,
                     isClockedIn = isTimedIn,
@@ -186,7 +183,6 @@ class DashboardViewModel @Inject constructor(
             }.collect { state ->
                 _uiState.update { current ->
                     current.copy(
-                        isAccessibilityEnabled = state.isAccessibilityEnabled,
                         isGeofenceEnabled = state.isGeofenceEnabled,
                         isArmed = state.isArmed,
                         isClockedIn = state.isClockedIn,
@@ -292,9 +288,6 @@ class DashboardViewModel @Inject constructor(
         }
     }
 
-    private fun checkAccessibilityService() {
-        _uiState.update { it.copy(isAccessibilityEnabled = true) }
-    }
 
     fun toggleTask(taskId: Long) {
         viewModelScope.launch {

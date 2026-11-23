@@ -7,7 +7,6 @@ import android.app.NotificationManager
 import android.os.Build
 import android.os.PowerManager
 import android.util.Log
-import com.automate.engine.AccessibilityJobService
 import com.automate.engine.TaskRunner
 import com.automate.engine.TriggerManager
 import com.automate.engine.VariableStore
@@ -29,8 +28,6 @@ class AutoMateApp : Application() {
         createNotificationChannels()
         initDefaultPrefs()
         requestBatteryOptimization()
-        com.automate.engine.AccessibilityJobService.cancel(this)
-        com.automate.engine.AccessibilityWatchdogWorker.cancel(this)
         restoreLocationAutomation()
         syncPipelinePrefs()
         com.automate.engine.MorningPromptScheduler.scheduleNext(this)
@@ -71,7 +68,7 @@ class AutoMateApp : Application() {
 
     /**
      * Restores only the work today's state needs. The decision lives in
-     * [TaskRunner.reconcileOnStartup] so that a launch, the accessibility job and a
+     * [TaskRunner.reconcileOnStartup] so that a launch and a
      * package update all converge on the same rules:
      *  - commute watch before the punch
      *  - dormant between time-in and the leave question
@@ -123,8 +120,8 @@ class AutoMateApp : Application() {
             prefs.edit()
                 .putFloat("work_hours", 6f)
                 .putBoolean("morning_prompt_enabled", true)
-                .putFloat("geofence_radius", 200f)
-                .putFloat("exit_watch_distance", 150f)
+                .putFloat("geofence_radius", 500f)
+                .putFloat("exit_watch_distance", 500f)
                 .putBoolean("initialized", true)
                 .apply()
         }

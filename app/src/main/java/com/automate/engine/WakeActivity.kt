@@ -9,11 +9,8 @@ import android.view.WindowManager
  * Invisible activity whose only job is to wake the screen and clear a non-secure
  * keyguard, then get out of the way.
  *
- * A geofence fires with the phone in a pocket, and while the screen is off the
- * accessibility service can only see the lock screen, so every lookup returns nothing and
- * the attendance flow fails. There is no accessibility global action for waking the
- * device, and `KeyguardManager.requestDismissKeyguard()` needs an Activity, so this
- * carries the platform flags and finishes immediately without drawing anything.
+ * When the screen is off and keyguard is present, this activity carries the platform
+ * flags to wake and clear non-secure keyguards and finishes immediately without drawing anything.
  *
  * A PIN or pattern lockscreen cannot be dismissed programmatically; that is intentional
  * on Android and no workaround is attempted.

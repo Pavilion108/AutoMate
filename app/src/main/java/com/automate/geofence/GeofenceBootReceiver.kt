@@ -5,9 +5,6 @@ import android.content.Context
 import android.content.Intent
 import android.util.Log
 import com.automate.data.db.dao.GeofenceLocationDao
-import com.automate.engine.AccessibilityJobService
-import com.automate.engine.AccessibilityWatchdogWorker
-import com.automate.engine.AutoMateAccessibilityService
 import com.automate.engine.KeepAliveService
 import com.automate.engine.VariableStore
 import dagger.hilt.android.AndroidEntryPoint
@@ -54,8 +51,6 @@ class GeofenceBootReceiver : BroadcastReceiver() {
                         } else {
                             Log.i(TAG, "Boot: not armed — fence active")
                         }
-                        AccessibilityWatchdogWorker.cancel(context)
-                        AccessibilityJobService.cancel(context)
 
                         // Reschedule morning prompt so it survives reboot and APK updates
                         com.automate.engine.MorningPromptScheduler.scheduleNext(context)

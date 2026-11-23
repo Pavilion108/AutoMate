@@ -316,6 +316,40 @@ object CodespacePipeline {
         }
     }
 
+    /**
+     * Executes desktop/browser-level WhatsApp booking for Mumbai Metro tickets.
+     */
+    suspend fun triggerMetroBooking(store: VariableStore, tripType: String): Boolean {
+        val cs = store.getVariable("codespace_name")?.ifBlank { null } ?: DEFAULT_CODESPACE
+        val token = store.getVariable("github_token") ?: ""
+        val key = store.getVariable("upload_key")?.ifBlank { null } ?: DEFAULT_KEY
+        val base = resolveBaseUrl(cs, token, store)
+
+        return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            try {
+                val url = URL("$base/metro?key=$key")
+                val conn = url.openConnection() as HttpURLConnection
+                conn.requestMethod = "POST"
+                conn.connectTimeout = 10000
+                conn.readTimeout = 10000
+                conn.doOutput = true
+                conn.setRequestProperty("Content-Type", "application/json")
+                val payload = JSONObject().apply {
+                    put("action", "book_ticket")
+                    put("trip_type", tripType)
+                    put("bot_number", "+919670008889")
+                }
+                conn.outputStream.use { it.write(payload.toString().toByteArray()) }
+                val code = conn.responseCode
+                Log.i(TAG, "Desktop Metro booking ($tripType) response code: $code")
+                code in 200..299
+            } catch (e: Exception) {
+                Log.w(TAG, "Desktop Metro booking call failed: ${e.message}")
+                false
+            }
+        }
+    }
+
     private suspend fun resolveBaseUrl(cs: String, token: String, store: VariableStore): String {
         val override = store.getVariable("upload_base_url")?.trim()?.trimEnd('/')
         if (!override.isNullOrBlank()) {

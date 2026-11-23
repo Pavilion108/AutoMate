@@ -62,10 +62,9 @@ class KeepAliveService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         Log.i(TAG, "KeepAliveService started with action: ${intent?.action}")
         when (intent?.action) {
-            ACTION_REBIND_ACCESSIBILITY -> attemptRebind()
-            ACTION_CHECK_AND_REBIND -> attemptRebind()
             ACTION_START_LOCATION_TRACKING -> startForegroundLocationTracking()
             ACTION_STOP_LOCATION_TRACKING -> stopForegroundLocationTracking()
+            ACTION_REFRESH_NOTIFICATION -> refreshForegroundNotification()
             ACTION_SET_LOCATION_RATE -> setLocationRate(
                 intent.getLongExtra(EXTRA_LOCATION_INTERVAL_MS, DEFAULT_INTERVAL_MS)
             )
@@ -219,67 +218,12 @@ class KeepAliveService : Service() {
         Log.w(TAG, "KeepAliveService destroyed! Will be restarted by system.")
     }
 
-    // === Smart Watchdog ===
+    // === Smart Watchdog (No-Op) ===
+    private fun startWatchdog() {}
 
-    private fun startWatchdog() {
-        // Disabled: continuous accessibility watchdog loops removed to eliminate UI dancing
-    }
-
-    private suspend fun runWatchdogPass() {
-        // No-op
-    }
-
-    // === Accessibility Detection ===
-
-    private fun isAccessibilityServiceEnabled(): Boolean {
-        return AutoMateAccessibilityService.isEnabled(this)
-    }
-
-    // === Re-enable Strategies ===
-
-    private fun attemptRebind() {
-        // No-op: do not mutate Settings.Secure
-    }
-
-    private fun tryShellRebind() {
-        // No-op
-    }
-
-    private fun openAccessibilitySettings() {
-        try {
-            // Open directly to our app's accessibility settings
-            val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            }
-            startActivity(intent)
-
-            // Show a notification guiding the user
-            showRebindNotification()
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to open accessibility settings", e)
-        }
-    }
-
-    private fun showRebindNotification() {
-        val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK
-        }
-        val pendingIntent = PendingIntent.getActivity(
-            this, 7777, intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        val notification = Notification.Builder(this, AutoMateApp.CHANNEL_KEEP_ALIVE)
-            .setSmallIcon(android.R.drawable.ic_dialog_alert)
-            .setContentTitle("AutoMate needs Accessibility")
-            .setContentText("Tap to re-enable Accessibility Service")
-            .setPriority(Notification.PRIORITY_HIGH)
-            .setContentIntent(pendingIntent)
-            .setAutoCancel(true)
-            .build()
-
+    private fun refreshForegroundNotification() {
         val manager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
-        manager.notify(REBIND_NOTIFICATION_ID, notification)
+        manager.notify(NOTIFICATION_ID, buildNotification())
     }
 
     // === WakeLock ===
@@ -301,10 +245,56 @@ class KeepAliveService : Service() {
         wakeLock = null
     }
 
-    // === Notification ===
+    // === Compact Informative Notification ===
 
     private fun buildNotification(): Notification {
-        val statusText = "AutoMate Location Automation Active"
+        var isTimedIn = false
+        var timeInMs = 0L
+        var isWfh = false
+
+        try {
+            val entryPoint = dagger.hilt.android.EntryPointAccessors.fromApplication(
+                applicationContext,
+                AutoMateApp.AutomationEntryPoint::class.java
+            )
+            val store = entryPoint.variableStore()
+            runBlocking(Dispatchers.IO) {
+                isTimedIn = store.isTimedInToday()
+                isWfh = store.isWorkFromHome()
+                timeInMs = store.getVariable("time_in_epoch_ms")?.toLongOrNull() ?: 0L
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "KeepAliveService could not query variableStore: ${e.message}")
+        }
+
+        val cal = java.util.Calendar.getInstance()
+        val isSaturday = cal.get(java.util.Calendar.DAY_OF_WEEK) == java.util.Calendar.SATURDAY
+        val shiftDurationMs = if (isSaturday) {
+            7L * 3600_000L // Saturday: strictly 7 hours
+        } else {
+            8L * 3600_000L + 30L * 60_000L // Weekdays: strictly 8 hours 30 mins
+        }
+
+        val timeFormat = java.text.SimpleDateFormat("hh:mm a", java.util.Locale.US)
+        val title: String
+        val text: String
+
+        if (isTimedIn && timeInMs > 0) {
+            val timeInStr = timeFormat.format(java.util.Date(timeInMs))
+            val timeOutMs = timeInMs + shiftDurationMs
+            val timeOutStr = timeFormat.format(java.util.Date(timeOutMs))
+            val shiftLabel = if (isSaturday) "7h Saturday" else "8h 30m"
+            val modeLabel = if (isWfh) "WFH" else "Office"
+
+            title = "Clocked In ($timeInStr) • Out at $timeOutStr"
+            text = "Time Out at $timeOutStr ($shiftLabel shift, $modeLabel) • Auto checkout active"
+        } else if (isTimedIn) {
+            title = "Clocked In Today"
+            text = "Attendance recorded • Auto-exit active"
+        } else {
+            title = "AutoMate Active"
+            text = "Monitoring location for check-in"
+        }
 
         val intent = Intent(this, MainActivity::class.java)
         val pendingIntent = PendingIntent.getActivity(
@@ -314,8 +304,8 @@ class KeepAliveService : Service() {
 
         val builder = Notification.Builder(this, AutoMateApp.CHANNEL_KEEP_ALIVE)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
-            .setContentTitle("AutoMate")
-            .setContentText(statusText)
+            .setContentTitle(title)
+            .setContentText(text)
             .setContentIntent(pendingIntent)
             .setOngoing(true)
             .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
@@ -339,13 +329,10 @@ class KeepAliveService : Service() {
     companion object {
         private const val TAG = "KeepAliveService"
         private const val NOTIFICATION_ID = 9999
-        private const val REBIND_NOTIFICATION_ID = 9998
-        private const val WATCHDOG_INTERVAL_MS = 10_000L // Check every 10 seconds
-        const val ACTION_REBIND_ACCESSIBILITY = "REBIND_ACCESSIBILITY"
-        const val ACTION_CHECK_AND_REBIND = "CHECK_AND_REBIND"
         const val ACTION_START_LOCATION_TRACKING = "START_LOCATION_TRACKING"
         const val ACTION_STOP_LOCATION_TRACKING = "STOP_LOCATION_TRACKING"
         const val ACTION_SET_LOCATION_RATE = "SET_LOCATION_RATE"
+        const val ACTION_REFRESH_NOTIFICATION = "REFRESH_NOTIFICATION"
         const val EXTRA_LOCATION_INTERVAL_MS = "interval_ms"
         const val DEFAULT_INTERVAL_MS = 3_000L
         const val APPROACH_INTERVAL_MS = 1_000L
@@ -357,6 +344,17 @@ class KeepAliveService : Service() {
 
         /** Public read-only view so callers can avoid resurrecting a stopped service. */
         val isRunning: Boolean get() = running
+
+        fun refreshNotification(context: Context) {
+            try {
+                val intent = Intent(context, KeepAliveService::class.java).apply {
+                    action = ACTION_REFRESH_NOTIFICATION
+                }
+                context.startService(intent)
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to refresh notification: ${e.message}")
+            }
+        }
 
         fun start(context: Context) {
             val intent = Intent(context, KeepAliveService::class.java)
@@ -371,10 +369,6 @@ class KeepAliveService : Service() {
 
         /**
          * Shuts the service down completely.
-         *
-         * Used by the end-of-day teardown: leaving the service alive keeps a foreground
-         * notification, a GPS listener and the accessibility watchdog running, which is
-         * exactly the all-day battery drain the user asked to avoid.
          */
         fun stop(context: Context) {
             try {
@@ -382,22 +376,6 @@ class KeepAliveService : Service() {
             } catch (e: Exception) {
                 Log.w(TAG, "stop failed: ${e.message}")
             }
-        }
-
-        /**
-         * Sends an action to the service only if it is already alive.
-         *
-         * Both helpers used to call startService(), which resurrected a stopped
-         * keep-alive service from MainActivity and the dashboard. That is why the app kept
-         * a foreground GPS service running on days it was never armed. They must never
-         * start the service themselves; only armForToday() may do that.
-         */
-        fun rebindAccessibility(context: Context) {
-            // No-op: accessibility auto-rebind disabled
-        }
-
-        fun checkAndRebind(context: Context) {
-            // No-op: accessibility auto-rebind disabled
         }
     }
 }

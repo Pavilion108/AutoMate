@@ -16,7 +16,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import com.automate.engine.AutoMateAccessibilityService
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -42,15 +41,8 @@ fun SetupWizardScreen(
         ) {
             when (step) {
                 0 -> WelcomeStep(onNext = { step = 1 })
-                1 -> AccessibilityStep(
-                    isEnabled = AutoMateAccessibilityService.instance != null,
-                    onEnable = {
-                        context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                    },
-                    onNext = { step = 2 }
-                )
-                2 -> LocationStep(onNext = { step = 3 })
-                3 -> WorkHoursStep(onComplete = onSetupComplete)
+                1 -> LocationStep(onNext = { step = 2 })
+                2 -> WorkHoursStep(onComplete = onSetupComplete)
             }
 
             // Progress indicator
@@ -58,7 +50,7 @@ fun SetupWizardScreen(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.Center
             ) {
-                repeat(4) { index ->
+                repeat(3) { index ->
                     Box(
                         modifier = Modifier
                             .padding(4.dp)
@@ -111,55 +103,6 @@ fun WelcomeStep(onNext: () -> Unit) {
         )
         Button(onClick = onNext) {
             Text("Get Started")
-        }
-    }
-}
-
-@Composable
-fun AccessibilityStep(isEnabled: Boolean, onEnable: () -> Unit, onNext: () -> Unit) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-        Icon(
-            Icons.Default.Accessibility,
-            contentDescription = null,
-            modifier = Modifier.size(80.dp),
-            tint = MaterialTheme.colorScheme.primary
-        )
-        Text(
-            "Enable Accessibility Service",
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.Bold
-        )
-        Text(
-            "AutoMate needs Accessibility Service to interact with other apps on your behalf.\n\n" +
-            "This service reads screen content to find buttons and fields, " +
-            "then performs taps and text input when triggered.",
-            style = MaterialTheme.typography.bodyMedium,
-            textAlign = TextAlign.Center
-        )
-
-        if (isEnabled) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    Icons.Default.CheckCircle,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Accessibility Service is enabled", color = MaterialTheme.colorScheme.primary)
-            }
-        } else {
-            Button(onClick = onEnable) {
-                Text("Open Accessibility Settings")
-            }
-        }
-
-        if (isEnabled) {
-            Button(onClick = onNext) {
-                Text("Continue")
-            }
         }
     }
 }

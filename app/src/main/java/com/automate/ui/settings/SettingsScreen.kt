@@ -20,7 +20,6 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
-import com.automate.engine.AutoMateAccessibilityService
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -66,20 +65,9 @@ fun SettingsScreen(
             )
 
             ListItem(
-                headlineContent = { Text("Accessibility Service") },
-                supportingContent = {
-                    Text(if (AutoMateAccessibilityService.instance != null) "Active" else "Needs activation")
-                },
-                leadingContent = { Icon(Icons.Default.Accessibility, null) },
-                trailingContent = {
-                    if (AutoMateAccessibilityService.instance == null) {
-                        TextButton(onClick = {
-                            try {
-                                context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                            } catch (_: Exception) {}
-                        }) { Text("Enable") }
-                    }
-                }
+                headlineContent = { Text("Direct REST API") },
+                supportingContent = { Text("Active — headless punches directly to Beehive HRMS") },
+                leadingContent = { Icon(Icons.Default.CloudDone, null) }
             )
 
             HorizontalDivider()
@@ -114,18 +102,9 @@ fun SettingsScreen(
             ListItem(
                 headlineContent = { Text("Beehive Punch Engine") },
                 supportingContent = {
-                    val isHeadless = uiState.beehivePunchMode == "HEADLESS"
-                    Text(if (isHeadless) "Direct REST API (~300ms, screen stays off)" else "UI Accessibility Simulation (automated tap)")
+                    Text("Direct REST API (~300ms, screen stays off or locked)")
                 },
-                leadingContent = { Icon(Icons.Default.Bolt, null) },
-                trailingContent = {
-                    Switch(
-                        checked = uiState.beehivePunchMode == "HEADLESS",
-                        onCheckedChange = { checked ->
-                            viewModel.setBeehivePunchMode(if (checked) "HEADLESS" else "UI")
-                        }
-                    )
-                }
+                leadingContent = { Icon(Icons.Default.Bolt, null) }
             )
 
             HorizontalDivider()
@@ -324,7 +303,7 @@ fun SettingsScreen(
         SliderDialog(
             title = "Geofence Radius",
             initialValue = uiState.geofenceRadius,
-            valueRange = 50f..500f,
+            valueRange = 50f..1200f,
             step = 25f,
             format = { "${it.toInt()}m" },
             onConfirm = { viewModel.setGeofenceRadius(it) },
@@ -336,8 +315,8 @@ fun SettingsScreen(
         SliderDialog(
             title = "Exit Watch Distance",
             initialValue = uiState.exitWatchDistance,
-            valueRange = 10f..200f,
-            step = 10f,
+            valueRange = 50f..1000f,
+            step = 25f,
             format = { "${it.toInt()}m" },
             onConfirm = { viewModel.setExitWatchDistance(it) },
             onDismiss = { showExitDistanceDialog = false }

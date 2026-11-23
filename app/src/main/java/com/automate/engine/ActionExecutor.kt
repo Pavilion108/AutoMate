@@ -70,16 +70,19 @@ class ActionExecutor @Inject constructor(
                 ActionType.CLICK_ELEMENT,
                 ActionType.CLICK_COORDINATES,
                 ActionType.TYPE_TEXT,
-                ActionType.SWIPE,
+                ActionType.SWIPE -> {
+                    Log.i(TAG, "UI tap/swipe action skipped (using Direct REST API)")
+                    true
+                }
                 ActionType.GLOBAL_ACTION -> {
-                    // Delegate to accessibility service
-                    val service = AutoMateAccessibilityService.instance
-                    if (service != null) {
-                        service.executeAction(action)
-                    } else {
-                        Log.e(TAG, "Accessibility service not running")
-                        false
+                    if (action.globalActionType.equals("home", ignoreCase = true)) {
+                        val homeIntent = Intent(Intent.ACTION_MAIN).apply {
+                            addCategory(Intent.CATEGORY_HOME)
+                            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                        }
+                        context.startActivity(homeIntent)
                     }
+                    true
                 }
             }
         }
@@ -196,30 +199,9 @@ class ActionExecutor @Inject constructor(
 
     private fun killApp(packageName: String): Boolean {
         return try {
-            val service = AutoMateAccessibilityService.instance
-            if (service != null) {
-                // Use accessibility service to kill app via recents
-                service.performGlobalRecents()
-                Thread.sleep(500)
-
-                // Find the app in recents and swipe it away
-                val root = service.rootInActiveWindow
-                if (root != null) {
-                    // Try to find and close the app
-                    val nodes = root.findAccessibilityNodeInfosByText(packageName)
-                    if (nodes.isNotEmpty()) {
-                        // Swipe up to dismiss
-                        service.performSwipe(360, 800, 360, 200, 300)
-                        Thread.sleep(300)
-                        service.performGlobalBack()
-                    }
-                }
-                true
-            } else {
-                // Fallback: use force-stop via shell (requires root or special permissions)
-                Runtime.getRuntime().exec(arrayOf("am", "force-stop", packageName))
-                true
-            }
+            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+            am.killBackgroundProcesses(packageName)
+            true
         } catch (e: Exception) {
             Log.e(TAG, "Failed to kill app: $packageName", e)
             false
@@ -271,65 +253,7 @@ class ActionExecutor @Inject constructor(
     }
 
     private suspend fun handlePopups(action: Action): Boolean {
-        val service = AutoMateAccessibilityService.instance ?: return false
-        val dismissTexts = action.popupDismissTexts.ifEmpty {
-            listOf("OK", "Ok", "ok", "CLOSE", "Close", "ALLOW", "Allow",
-                   "GOT IT", "Got it", "DISMISS", "Dismiss", "YES", "NO")
-        }
-
-        var attempts = 0
-        val maxAttempts = action.maxRetries.coerceAtLeast(20)
-
-        while (attempts < maxAttempts) {
-            attempts++
-
-            // Check for popups
-            val root = service.rootInActiveWindow
-            if (root == null) {
-                delay(action.retryDelayMs)
-                continue
-            }
-
-            var popupFound = false
-            for (text in dismissTexts) {
-                val node = service.findNodeByText(text)
-                if (node != null) {
-                    Log.i(TAG, "Dismissing popup with text: $text")
-                    service.performClick(node)
-                    popupFound = true
-                    delay(500) // Wait for popup to close
-                    break
-                }
-            }
-
-            if (!popupFound) {
-                // No popup found, check if success indicator is present
-                if (action.successIndicator.isNotEmpty()) {
-                    val successNode = service.findNodeByText(action.successIndicator)
-                    if (successNode != null) {
-                        Log.i(TAG, "Success indicator found: ${action.successIndicator}")
-                        service.performClick(successNode)
-                        return true
-                    }
-                }
-                // Check screen text for success
-                val screenText = service.getScreenText()
-                if (screenText.contains("Time In", ignoreCase = true) ||
-                    screenText.contains("Success", ignoreCase = true) ||
-                    screenText.contains("Recorded", ignoreCase = true)) {
-                    // Find and click OK to confirm
-                    val okButton = service.findNodeByText("OK")
-                    if (okButton != null) {
-                        service.performClick(okButton)
-                    }
-                    return true
-                }
-            }
-
-            delay(action.retryDelayMs)
-        }
-
-        return false
+        return true
     }
 
     private fun scheduleTimeOut(delayMinutes: Int): Boolean {

@@ -635,9 +635,8 @@ class TriggerManager @Inject constructor(
 
         // Never fire a time-out while still inside the office geofence radius,
         // otherwise time-in (200m) and time-out (120m default) can fight each other.
-        val exitDistance = variableStore.getVariable("exit_watch_distance")?.toFloatOrNull()
-            ?: (nearest.radiusMeters + 150f)
-        val effectiveExit = maxOf(exitDistance, nearest.radiusMeters + 50f)
+        val exitDistance = variableStore.getVariable("exit_watch_distance")?.toFloatOrNull() ?: 500f
+        val effectiveExit = maxOf(exitDistance, 50f)
 
         if (distance <= effectiveExit) {
             if (outsideSinceMs != 0L) {

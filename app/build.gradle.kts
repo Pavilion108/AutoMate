@@ -149,7 +149,7 @@ dependencies {
     // JSON
     implementation("com.google.code.gson:gson:2.11.0")
 
-    // WorkManager (for accessibility watchdog)
+    // WorkManager
     implementation("androidx.work:work-runtime-ktx:2.10.0")
 
     // Coroutines

@@ -9,6 +9,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -21,7 +22,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
-import com.automate.engine.AutoMateAccessibilityService
 import com.automate.ui.theme.StatusGreen
 import com.automate.ui.theme.StatusRed
 import com.automate.ui.theme.StatusYellow
@@ -67,14 +67,10 @@ fun DashboardScreen(
             // Status Card
             item {
                 StatusCard(
-                    isAccessibilityEnabled = uiState.isAccessibilityEnabled,
                     isGeofenceEnabled = uiState.isGeofenceEnabled,
                     isArmed = uiState.isArmed,
                     isClockedIn = uiState.isClockedIn,
-                    attendanceStatusText = uiState.attendanceStatusText,
-                    onToggleAccessibility = {
-                        context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                    }
+                    attendanceStatusText = uiState.attendanceStatusText
                 )
             }
 
@@ -110,29 +106,51 @@ fun DashboardScreen(
                 }
             }
 
+            // Voice Assistant Hero Card
             item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onNavigateToVoice),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer
+                    )
                 ) {
-                    QuickActionButton(
-                        modifier = Modifier.weight(1f),
-                        icon = Icons.Default.PlayArrow,
-                        label = "Time In",
-                        onClick = { viewModel.startTimeIn() }
-                    )
-                    QuickActionButton(
-                        modifier = Modifier.weight(1f),
-                        icon = Icons.Default.Check,
-                        label = "Clocked In",
-                        onClick = { viewModel.recordManualTimeIn() }
-                    )
-                    QuickActionButton(
-                        modifier = Modifier.weight(1f),
-                        icon = Icons.Default.Stop,
-                        label = "Time Out",
-                        onClick = { viewModel.performTimeOut() }
-                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(16.dp)
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.Default.Mic,
+                                    contentDescription = "Voice Assistant",
+                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.size(28.dp)
+                                )
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "Voice Assistant",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                            Text(
+                                "Ask anything: timesheets, metro booking, WFH, status",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                            )
+                        }
+                    }
                 }
             }
 
@@ -153,20 +171,6 @@ fun DashboardScreen(
                         label = "Metro Ticket",
                         onClick = { viewModel.startMetroTicketBooking() },
                         onLongClick = onNavigateToMetroTicket
-                    )
-                }
-            }
-
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    QuickActionButton(
-                        modifier = Modifier.weight(1f),
-                        icon = Icons.Default.Mic,
-                        label = "Voice",
-                        onClick = onNavigateToVoice
                     )
                     QuickActionButton(
                         modifier = Modifier.weight(1f),
@@ -339,12 +343,10 @@ fun DashboardScreen(
 
 @Composable
 fun StatusCard(
-    isAccessibilityEnabled: Boolean,
     isGeofenceEnabled: Boolean,
     isArmed: Boolean,
     isClockedIn: Boolean = false,
-    attendanceStatusText: String = "Not Clocked In",
-    onToggleAccessibility: () -> Unit
+    attendanceStatusText: String = "Not Clocked In"
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -366,9 +368,9 @@ fun StatusCard(
                 statusText = attendanceStatusText
             )
             StatusRow(
-                label = "Accessibility Service",
-                isEnabled = isAccessibilityEnabled,
-                onClick = onToggleAccessibility
+                label = "Direct REST Engine",
+                isEnabled = true,
+                statusText = "Headless API Active"
             )
             StatusRow(
                 label = "Location Tracking",
