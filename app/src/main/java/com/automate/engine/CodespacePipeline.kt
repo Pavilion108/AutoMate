@@ -1,5 +1,6 @@
 package com.automate.engine
 
+import android.content.Context
 import android.util.Log
 import kotlinx.coroutines.delay
 import org.json.JSONObject
@@ -337,6 +338,8 @@ object CodespacePipeline {
                 val payload = JSONObject().apply {
                     put("action", "book_ticket")
                     put("trip_type", tripType)
+                    put("source", store.getStringVariable("metro_source_station").ifEmpty { "Andheri" })
+                    put("destination", store.getStringVariable("metro_dest_station").ifEmpty { "Azad Nagar" })
                     put("bot_number", "+919670008889")
                 }
                 conn.outputStream.use { it.write(payload.toString().toByteArray()) }
@@ -345,6 +348,43 @@ object CodespacePipeline {
                 code in 200..299
             } catch (e: Exception) {
                 Log.w(TAG, "Desktop Metro booking call failed: ${e.message}")
+                false
+            }
+        }
+    }
+
+    suspend fun fetchMetroTicket(context: Context, store: VariableStore, isReturn: Boolean): Boolean {
+        val cs = store.getVariable("codespace_name")?.ifBlank { null } ?: DEFAULT_CODESPACE
+        val token = store.getVariable("github_token") ?: ""
+        val key = store.getVariable("upload_key")?.ifBlank { null } ?: DEFAULT_KEY
+        val base = resolveBaseUrl(cs, token, store)
+        val type = if (isReturn) "return" else "outward"
+        val fileName = if (isReturn) "metro_return_qr.png" else "metro_outward_qr.png"
+
+        return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            try {
+                val url = URL("$base/metro/ticket?type=$type&key=$key")
+                val conn = url.openConnection() as HttpURLConnection
+                conn.requestMethod = "GET"
+                conn.connectTimeout = 8000
+                conn.readTimeout = 8000
+                if (conn.responseCode == 200) {
+                    val bytes = conn.inputStream.use { it.readBytes() }
+                    if (bytes.isNotEmpty()) {
+                        val file = File(context.filesDir, fileName)
+                        file.writeBytes(bytes)
+                        if (isReturn) {
+                            store.setReturnTicketReady(true)
+                        } else {
+                            store.setOutwardTicketReady(true)
+                        }
+                        Log.i(TAG, "Successfully fetched real Metro $type ticket from browser automation (${bytes.size} bytes)")
+                        return@withContext true
+                    }
+                }
+                false
+            } catch (e: Exception) {
+                Log.d(TAG, "Metro ticket fetch ($type) skipped: ${e.message}")
                 false
             }
         }
