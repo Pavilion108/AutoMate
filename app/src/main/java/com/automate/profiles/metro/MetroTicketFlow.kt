@@ -67,31 +67,18 @@ class MetroTicketFlow @Inject constructor(
             val message = runCatching { variableStore.getStringVariable("metro_initial_message") }
                 .getOrDefault("").ifEmpty { MetroTicketProfile.DEFAULT_INITIAL_MESSAGE }
 
-            Log.i(TAG, "Config: from=$source, to=$destination, type=$tripType via Headless Cloud Browser")
-            sendNotification("Booking Metro Ticket", "Booking $tripType ticket: $source to $destination via Cloud Browser...")
-            speaker.speak("Booking your Mumbai Metro $tripType ticket from $source to $destination via browser automation.")
+            Log.i(TAG, "Config: bot=$botNumber, from=$source, to=$destination, type=$tripType, msg=$message")
+            sendNotification("Booking Metro Ticket", "Opening WhatsApp Metro booking ($tripType: $source to $destination)...")
+            speaker.speak("Opening Mumbai Metro booking for you.")
 
             try {
-                // 1. Trigger cloud/desktop browser automation pipeline (NO phone UI tapping, NO phone WhatsApp launch)
-                val pipelineTriggered = CodespacePipeline.triggerMetroBooking(variableStore, tripType)
-                Log.i(TAG, "Cloud browser Metro booking trigger result: $pipelineTriggered")
+                // 1. Launch WhatsApp bot chat directly into +919670008889 with 'Hi' pre-filled
+                launchBotChat(botNumber, message.ifBlank { "Hi" })
 
-                // 2. Poll for booked ticket from browser automation pipeline
-                var ticketFetched = false
-                repeat(5) { attempt ->
-                    delay(3000L)
-                    val fetched = CodespacePipeline.fetchMetroTicket(context, variableStore, isReturn = false)
-                    if (fetched) {
-                        ticketFetched = true
-                        return@repeat
-                    }
-                }
+                // 2. Also dispatch to cloud pipeline
+                CodespacePipeline.triggerMetroBooking(variableStore, tripType)
 
-                if (tripType.equals("Return", ignoreCase = true)) {
-                    CodespacePipeline.fetchMetroTicket(context, variableStore, isReturn = true)
-                }
-
-                // 3. Display outward ticket on watch if already present; otherwise prompt user
+                // 3. Display outward ticket on watch if already present
                 val hasTicket = isOutwardTicketReady()
                 if (hasTicket) {
                     val isNear = checkNearStation()
@@ -101,10 +88,7 @@ class MetroTicketFlow @Inject constructor(
                     } else {
                         Log.i(TAG, "Ticket ready! Outward Ticket will display on watch when arriving near station")
                         sendNotification("Metro Ticket Ready", "QR Code ready. Will show on watch near station.")
-                        speaker.speak("Your Mumbai Metro ticket is ready. It will appear on your watch when you arrive at the station.")
                     }
-                } else {
-                    sendNotification("Metro Booking Dispatched", "Ticket booking dispatched to cloud browser automation.")
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "Metro ticket flow error", e)
