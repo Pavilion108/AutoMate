@@ -61,6 +61,17 @@ class TaskRunner @Inject constructor(
         private const val LEAVE_ALARM_SECOND = 512
         private const val CHECKOUT_ALARM = 513
         private const val EOD_CUTOFF_ALARM = 514
+
+        fun isSaturday(): Boolean {
+            val cal = java.util.Calendar.getInstance()
+            return cal.get(java.util.Calendar.DAY_OF_WEEK) == java.util.Calendar.SATURDAY
+        }
+
+        fun getShiftDurationHours(): Float = if (isSaturday()) 7.0f else 8.5f
+
+        fun getShiftDurationMs(): Long = if (isSaturday()) 7L * 3600_000L else 8L * 3600_000L + 30L * 60_000L
+
+        fun getShiftLabel(): String = if (isSaturday()) "7h Saturday" else "8h 30m"
     }
 
     // === Smart Morning Prompt & Work From Home ===
@@ -872,18 +883,13 @@ class TaskRunner @Inject constructor(
 
     // === Time-Out Prompt Scheduling (uses evaluated shift duration) ===
 
-    private fun getShiftDurationHours(): Float {
-        val cal = java.util.Calendar.getInstance()
-        val isSaturday = cal.get(java.util.Calendar.DAY_OF_WEEK) == java.util.Calendar.SATURDAY
-        return if (isSaturday) 7.0f else 8.5f
-    }
-
     fun scheduleTimeOutPromptsForManualTimeIn() {
         scope.launch {
             variableStore.setTimedInToday(true)
+            val nowMs = System.currentTimeMillis()
             variableStore.setVariable(
                 "time_in_epoch_ms",
-                System.currentTimeMillis().toString(),
+                nowMs.toString(),
                 "LONG"
             )
             variableStore.setArmed(true)
@@ -891,9 +897,8 @@ class TaskRunner @Inject constructor(
             KeepAliveService.start(context)
             KeepAliveService.refreshNotification(context)
             scheduleTimeOutPrompts()
-            val workHours = variableStore.getVariable("work_duration_hours")?.toFloatOrNull() ?: getShiftDurationHours()
-            val shiftLabel = if (workHours == 7.0f) "7h Saturday" else "8h 30m"
-            Log.i(TAG, "Scheduled leave check for manual time-in (in ${workHours}h)")
+            val shiftLabel = getShiftLabel()
+            Log.i(TAG, "Scheduled leave check for manual time-in ($shiftLabel)")
             showStatusNotification(
                 "Time-Out Scheduled",
                 "Leave check at ${leaveCheckClockTime()} ($shiftLabel shift)."
@@ -906,17 +911,15 @@ class TaskRunner @Inject constructor(
      * Saturday: 7h, Mon-Fri: 8h 30m.
      */
     private suspend fun leaveCheckClockTime(): String {
-        val workHours = variableStore.getVariable("work_duration_hours")?.toFloatOrNull() ?: getShiftDurationHours()
         val punchIn = variableStore.getVariable("time_in_epoch_ms")?.toLongOrNull() ?: System.currentTimeMillis()
-        val dueMs = punchIn + (workHours * 60 * 60 * 1000).toLong()
-        return java.text.SimpleDateFormat("h:mm a", java.util.Locale.getDefault()).format(java.util.Date(dueMs))
+        val dueMs = punchIn + getShiftDurationMs()
+        return java.text.SimpleDateFormat("h:mm a", java.util.Locale.US).format(java.util.Date(dueMs))
     }
 
     private suspend fun scheduleTimeOutPrompts() {
         timeOutJob?.cancel()
 
-        val workHours = variableStore.getVariable("work_duration_hours")?.toFloatOrNull() ?: getShiftDurationHours()
-        val workHoursMs = (workHours * 60 * 60 * 1000).toLong()
+        val workHoursMs = getShiftDurationMs()
         val now = System.currentTimeMillis()
 
         val punchIn = variableStore.getVariable("time_in_epoch_ms")?.toLongOrNull()
@@ -931,7 +934,7 @@ class TaskRunner @Inject constructor(
         scheduleLeaveAlarm(due, second = false)
         scheduleLeaveAlarm(due + 90 * 60_000L, second = true)
         scheduleCheckoutWatch(maxOf(due - 3_600_000L, now + 60_000L))
-        Log.i(TAG, "Leave prompts armed for ${java.text.SimpleDateFormat("h:mm a", java.util.Locale.getDefault()).format(java.util.Date(due))}")
+        Log.i(TAG, "Leave prompts armed for ${java.text.SimpleDateFormat("h:mm a", java.util.Locale.US).format(java.util.Date(due))}")
     }
 
 

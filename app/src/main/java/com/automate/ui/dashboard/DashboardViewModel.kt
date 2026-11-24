@@ -139,12 +139,19 @@ class DashboardViewModel @Inject constructor(
                 val isTimedIn = variableStore.isTimedInToday()
                 val isWfh = variableStore.isWorkFromHome()
                 val epochMsStr = variables["time_in_epoch_ms"]
-                val timeStr = epochMsStr?.toLongOrNull()?.let {
-                    java.text.SimpleDateFormat("hh:mm a", java.util.Locale.getDefault()).format(java.util.Date(it))
+                val epochMs = epochMsStr?.toLongOrNull()
+                val timeStr = epochMs?.let {
+                    java.text.SimpleDateFormat("hh:mm a", java.util.Locale.US).format(java.util.Date(it))
                 }
+                val shiftMs = TaskRunner.getShiftDurationMs()
+                val targetOutStr = epochMs?.let {
+                    java.text.SimpleDateFormat("hh:mm a", java.util.Locale.US).format(java.util.Date(it + shiftMs))
+                }
+                val shiftLabel = TaskRunner.getShiftLabel()
                 val isArmed = variables["armed"]?.toBoolean() ?: false
                 val attendanceText = when {
-                    isTimedIn && isWfh && timeStr != null -> "WFH Active (In at $timeStr)"
+                    isTimedIn && isWfh && timeStr != null && targetOutStr != null -> "WFH In: $timeStr • Out: $targetOutStr ($shiftLabel)"
+                    isTimedIn && timeStr != null && targetOutStr != null -> "In: $timeStr • Out: $targetOutStr ($shiftLabel)"
                     isTimedIn && timeStr != null -> "Clocked In ($timeStr)"
                     isTimedIn -> "Clocked In"
                     isWfh -> "Work From Home"
@@ -207,7 +214,31 @@ class DashboardViewModel @Inject constructor(
                         _uiState.update { it.copy(isClockedIn = false, attendanceStatusText = "Clocked Out ($outTime)") }
                     } else if (inTime.isNotEmpty()) {
                         variableStore.setTimedInToday(true)
-                        _uiState.update { it.copy(isClockedIn = true, attendanceStatusText = "Clocked In ($inTime)") }
+                        val shiftMs = TaskRunner.getShiftDurationMs()
+                        val shiftLabel = TaskRunner.getShiftLabel()
+                        val parsedEpoch = try {
+                            val parser = java.text.SimpleDateFormat("hh:mm a", java.util.Locale.US)
+                            val todayCal = java.util.Calendar.getInstance()
+                            val parsedDate = parser.parse(inTime)
+                            if (parsedDate != null) {
+                                val cal = java.util.Calendar.getInstance().apply { time = parsedDate }
+                                todayCal.set(java.util.Calendar.HOUR_OF_DAY, cal.get(java.util.Calendar.HOUR_OF_DAY))
+                                todayCal.set(java.util.Calendar.MINUTE, cal.get(java.util.Calendar.MINUTE))
+                                todayCal.set(java.util.Calendar.SECOND, 0)
+                                todayCal.timeInMillis
+                            } else null
+                        } catch (_: Exception) { null }
+
+                        val targetOutStr = if (parsedEpoch != null) {
+                            java.text.SimpleDateFormat("hh:mm a", java.util.Locale.US).format(java.util.Date(parsedEpoch + shiftMs))
+                        } else null
+
+                        val statusText = if (targetOutStr != null) {
+                            "In: $inTime • Out: $targetOutStr ($shiftLabel)"
+                        } else {
+                            "Clocked In ($inTime)"
+                        }
+                        _uiState.update { it.copy(isClockedIn = true, attendanceStatusText = statusText) }
                     }
                 }
             } catch (e: Exception) {

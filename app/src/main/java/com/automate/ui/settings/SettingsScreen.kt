@@ -175,7 +175,7 @@ fun SettingsScreen(
 
             ListItem(
                 headlineContent = { Text("Exit Watch Distance") },
-                supportingContent = { Text("${uiState.exitWatchDistance.toInt()}m from check-in spot") },
+                supportingContent = { Text("${uiState.exitWatchDistance.toInt()}m exit radius from office location") },
                 leadingContent = { Icon(Icons.Default.LocationOff, null) }
             )
             TextButton(

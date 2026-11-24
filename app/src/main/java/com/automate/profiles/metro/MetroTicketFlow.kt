@@ -75,24 +75,24 @@ class MetroTicketFlow @Inject constructor(
                 val pipelineTriggered = CodespacePipeline.triggerMetroBooking(variableStore, tripType)
                 Log.i(TAG, "Desktop/browser WhatsApp booking trigger result: $pipelineTriggered")
 
-                // 2. Also launch WhatsApp bot chat directly via web/intent link without UI accessibility tapping
+                // 2. Launch WhatsApp bot chat directly via web/intent link without UI accessibility tapping
                 launchBotChat(botNumber, message)
 
-                // 3. Ensure scannable high-contrast QR tickets exist in internal & public storage
-                getOrGenerateTicketBitmap(isReturn = false)
-                if (tripType.equals("Return", ignoreCase = true)) {
-                    getOrGenerateTicketBitmap(isReturn = true)
-                }
-
-                // 4. Display or schedule outward ticket on watch
-                val isNear = checkNearStation()
-                if (isNear) {
-                    Log.i(TAG, "User near departure station — displaying Outward Ticket on watch immediately")
-                    showOutwardTicketOnWatch()
+                // 3. Display outward ticket on watch if already present; otherwise prompt user
+                val hasTicket = isOutwardTicketReady()
+                if (hasTicket) {
+                    val isNear = checkNearStation()
+                    if (isNear) {
+                        Log.i(TAG, "User near departure station — displaying Outward Ticket on watch immediately")
+                        showOutwardTicketOnWatch()
+                    } else {
+                        Log.i(TAG, "Ticket ready! Outward Ticket will display on watch when arriving near station")
+                        sendNotification("Metro Ticket Ready", "QR Code will show on watch near station.")
+                        speaker.speak("Your Mumbai Metro ticket is ready. It will appear on your watch when you arrive at the station.")
+                    }
                 } else {
-                    Log.i(TAG, "Ticket booked! Outward Ticket will display on watch when arriving near station")
-                    sendNotification("Metro Ticket Ready", "Ticket booked. QR Code will show on watch near station.")
-                    speaker.speak("Your Mumbai Metro ticket is booked and saved to your gallery. It will appear on your watch when you arrive at the station.")
+                    sendNotification("Metro Booking", "Complete booking and fare payment in WhatsApp.")
+                    speaker.speak("Opening WhatsApp to book your Mumbai Metro ticket.")
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "Metro ticket flow error", e)
@@ -114,12 +114,21 @@ class MetroTicketFlow @Inject constructor(
     private fun launchBotChat(botNumber: String, message: String): Boolean {
         return try {
             val clean = botNumber.replace("+", "").replace(" ", "").replace("-", "")
-            val url = "https://api.whatsapp.com/send?phone=$clean&text=${URLEncoder.encode(message, "UTF-8")}"
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+            val encodedMsg = URLEncoder.encode(message, "UTF-8")
+            val uri = Uri.parse("https://api.whatsapp.com/send?phone=$clean&text=$encodedMsg")
+            val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+                setPackage("com.whatsapp")
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             }
-            context.startActivity(intent)
-            Log.i(TAG, "Launched browser-level WhatsApp deep link for $clean")
+            try {
+                context.startActivity(intent)
+            } catch (_: Exception) {
+                val fallbackIntent = Intent(Intent.ACTION_VIEW, uri).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                }
+                context.startActivity(fallbackIntent)
+            }
+            Log.i(TAG, "Launched WhatsApp deep link for $clean")
             true
         } catch (e: Exception) {
             Log.e(TAG, "Failed to launch WhatsApp deep link", e)
@@ -189,11 +198,15 @@ class MetroTicketFlow @Inject constructor(
     }
 
     fun showTicketOnWatch(isReturn: Boolean) {
-        val bitmap = getOrGenerateTicketBitmap(isReturn)
+        val bitmap = getSavedTicketBitmap(isReturn)
 
         // Clean ASCII text to prevent [?] font glyph rendering errors on RTOS watches
         val title = if (isReturn) "[METRO] Return: Azad Nagar to Andheri" else "[METRO] Outward: Andheri to Azad Nagar"
-        val subtitle = if (isReturn) "Azad Nagar to Andheri | Gate Scan Ready" else "Andheri to Azad Nagar | Gate Scan Ready"
+        val subtitle = if (bitmap != null) {
+            if (isReturn) "Azad Nagar to Andheri | Gate Scan Ready" else "Andheri to Azad Nagar | Gate Scan Ready"
+        } else {
+            "Open WhatsApp to complete fare payment."
+        }
         val notifId = if (isReturn) 9902 else 9901
 
         val intent = Intent(context, MainActivity::class.java).apply {
@@ -212,7 +225,7 @@ class MetroTicketFlow @Inject constructor(
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setContentIntent(pendingIntent)
             .setAutoCancel(false)
-            .setOngoing(true)
+            .setOngoing(bitmap != null)
 
         if (bitmap != null) {
             builder.setLargeIcon(bitmap)
@@ -228,111 +241,29 @@ class MetroTicketFlow @Inject constructor(
         manager.notify(notifId, builder.build())
 
         acquireWakeLock()
-        speaker.speak(if (isReturn) "Your return metro ticket is ready on your watch" else "Your outward metro ticket is ready on your watch")
-
-        // Also push notification summary to Telegram bot 868003810 for NoiseFit watch sync
-        pushWatchTelegramCard("$title: $subtitle")
+        if (bitmap != null) {
+            speaker.speak(if (isReturn) "Your return metro ticket is ready on your watch" else "Your outward metro ticket is ready on your watch")
+            // Also push notification summary to Telegram bot 868003810 for NoiseFit watch sync
+            pushWatchTelegramCard("$title: $subtitle")
+        }
     }
 
-    private fun getOrGenerateTicketBitmap(isReturn: Boolean): Bitmap {
+    fun getSavedTicketBitmap(isReturn: Boolean): Bitmap? {
         val fileName = if (isReturn) "metro_return_qr.png" else "metro_outward_qr.png"
         val file = File(context.filesDir, fileName)
-        if (file.exists()) {
+        if (file.exists() && file.length() > 0) {
             val bmp = BitmapFactory.decodeFile(file.absolutePath)
             if (bmp != null) {
                 savePublicGalleryCopy(bmp, fileName)
                 return bmp
             }
         }
-        val bmp = createDemoTicketBitmap(isReturn)
-        saveTicketBitmap(bmp, isReturn)
-        return bmp
+        return null
     }
 
-    private fun createDemoTicketBitmap(isReturn: Boolean): Bitmap {
-        val w = 480
-        val h = 480
-        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bmp)
-        val paint = Paint().apply { isAntiAlias = true }
-
-        // White background
-        paint.color = Color.WHITE
-        canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), paint)
-
-        // Blue header
-        paint.color = Color.rgb(0, 82, 165)
-        canvas.drawRect(0f, 0f, w.toFloat(), 75f, paint)
-
-        // Header text
-        paint.color = Color.WHITE
-        paint.textSize = 22f
-        paint.textAlign = Paint.Align.CENTER
-        paint.isFakeBoldText = true
-        canvas.drawText("MUMBAI METRO ONE", w / 2f, 32f, paint)
-
-        paint.color = Color.rgb(200, 230, 255)
-        paint.textSize = 15f
-        paint.isFakeBoldText = false
-        val routeStr = if (isReturn) "RETURN: AZAD NAGAR TO ANDHERI" else "OUTWARD: ANDHERI TO AZAD NAGAR"
-        canvas.drawText(routeStr, w / 2f, 60f, paint)
-
-        // Draw QR
-        val boxSize = 10f
-        val startX = (w - 29 * boxSize) / 2f
-        val startY = 95f
-        paint.color = Color.BLACK
-
-        fun drawFinder(ox: Float, oy: Float) {
-            for (r in 0..6) {
-                for (c in 0..6) {
-                    if (r == 0 || r == 6 || c == 0 || c == 6 || (r in 2..4 && c in 2..4)) {
-                        canvas.drawRect(ox + c * boxSize, oy + r * boxSize, ox + (c + 1) * boxSize - 1, oy + (r + 1) * boxSize - 1, paint)
-                    }
-                }
-            }
-        }
-
-        drawFinder(startX, startY)
-        drawFinder(startX + 22 * boxSize, startY)
-        drawFinder(startX, startY + 22 * boxSize)
-
-        // Timing patterns
-        for (i in 8..20) {
-            if (i % 2 == 0) {
-                canvas.drawRect(startX + i * boxSize, startY + 6 * boxSize, startX + (i + 1) * boxSize - 1, startY + 7 * boxSize - 1, paint)
-                canvas.drawRect(startX + 6 * boxSize, startY + i * boxSize, startX + 7 * boxSize - 1, startY + (i + 1) * boxSize - 1, paint)
-            }
-        }
-
-        // Data modules
-        val rng = java.util.Random(if (isReturn) 99L else 42L)
-        for (r in 0 until 29) {
-            for (c in 0 until 29) {
-                if ((r < 8 && c < 8) || (r < 8 && c >= 21) || (r >= 21 && c < 8)) continue
-                if (r == 6 || c == 6) continue
-                if (rng.nextFloat() > 0.55f) {
-                    canvas.drawRect(startX + c * boxSize, startY + r * boxSize, startX + (c + 1) * boxSize - 1, startY + (r + 1) * boxSize - 1, paint)
-                }
-            }
-        }
-
-        // Footer
-        paint.color = Color.rgb(245, 247, 250)
-        canvas.drawRect(0f, (h - 65).toFloat(), w.toFloat(), h.toFloat(), paint)
-
-        paint.color = Color.rgb(0, 82, 165)
-        paint.textSize = 15f
-        paint.isFakeBoldText = true
-        val validity = if (isReturn) "VALID FOR RETURN JOURNEY TODAY" else "VALID FOR SINGLE JOURNEY TODAY"
-        canvas.drawText(validity, w / 2f, (h - 42).toFloat(), paint)
-
-        paint.color = Color.rgb(100, 110, 120)
-        paint.textSize = 12f
-        paint.isFakeBoldText = false
-        canvas.drawText("SCAN AT AUTOMATIC FARE COLLECTION GATE", w / 2f, (h - 18).toFloat(), paint)
-
-        return bmp
+    fun saveRealTicket(bitmap: Bitmap, isReturn: Boolean) {
+        saveTicketBitmap(bitmap, isReturn)
+        showTicketOnWatch(isReturn)
     }
 
     private fun checkNearStation(): Boolean {

@@ -49,6 +49,11 @@ class StatusBridge @Inject constructor(
         return mapOf("ok" to true, "state" to "disarmed")
     }
 
+    suspend fun timeIn(): Map<String, Any> {
+        taskRunner.startTimeInFlow()
+        return mapOf("ok" to true, "state" to "timed_in")
+    }
+
     suspend fun recordManualTimeIn(): Map<String, Any> {
         taskRunner.scheduleTimeOutPromptsForManualTimeIn()
         return mapOf("ok" to true, "state" to "timed_in_manual")
@@ -59,9 +64,19 @@ class StatusBridge @Inject constructor(
         return mapOf("ok" to true, "state" to "work_from_home")
     }
 
-    suspend fun timeOut(): Map<String, Any> {
-        taskRunner.performTimeOut()
+    @JvmOverloads
+    suspend fun timeOut(force: Boolean = true): Map<String, Any> {
+        taskRunner.performTimeOut(force = force)
         return mapOf("ok" to true, "state" to "timing_out")
+    }
+
+    suspend fun fillTimesheet(): Map<String, Any> {
+        val res = taskRunner.runCodespaceFill()
+        return mapOf("ok" to res.ok, "detail" to res.detail)
+    }
+
+    fun startMetroTicketFlow() {
+        taskRunner.startMetroTicketFlow()
     }
 
     suspend fun refreshLocation(): Map<String, Any> {

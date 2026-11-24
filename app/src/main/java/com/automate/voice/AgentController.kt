@@ -8,6 +8,8 @@ import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.util.Log
 import androidx.core.content.ContextCompat
+import com.automate.engine.TaskRunner
+import com.automate.engine.VariableStore
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -49,7 +51,8 @@ class AgentController @Inject constructor(
     private val llm: LocalLlm,
     private val downloader: ModelDownloader,
     private val speaker: BriefingSpeaker,
-    private val statusBridge: StatusBridge
+    private val statusBridge: StatusBridge,
+    private val variableStore: VariableStore
 ) {
     private val tag = "AgentController"
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -166,35 +169,67 @@ class AgentController @Inject constructor(
                 }
 
                 val lower = transcript.lowercase(java.util.Locale.ROOT).trim()
+
+                suspend fun respond(answer: String) {
+                    _state.value = _state.value.copy(
+                        stage = VoiceStage.IDLE,
+                        response = answer,
+                        log = (_state.value.log + "You: $transcript\nAutoMate: $answer").takeLast(20)
+                    )
+                    speaker.speak(answer)
+                    refreshModelState()
+                }
+
                 if (lower.contains("work from home") || lower.contains("working from home") || lower == "wfh") {
                     statusBridge.workFromHome()
-                    val answer = "Working from home recorded."
-                    _state.value = _state.value.copy(
-                        stage = VoiceStage.IDLE,
-                        response = answer,
-                        log = (_state.value.log + "You: $transcript\nAutoMate: $answer").takeLast(20)
-                    )
-                    refreshModelState()
+                    respond("Working from home recorded.")
                     return@launch
-                } else if (lower.contains("going to office") || lower.contains("going to work") || lower == "office") {
+                } else if (lower.contains("going to office") || lower.contains("going to work") || lower == "office" || lower == "arm") {
                     statusBridge.armForToday()
-                    val answer = "Office mode armed."
-                    _state.value = _state.value.copy(
-                        stage = VoiceStage.IDLE,
-                        response = answer,
-                        log = (_state.value.log + "You: $transcript\nAutoMate: $answer").takeLast(20)
-                    )
-                    refreshModelState()
+                    respond("Office mode armed.")
                     return@launch
-                } else if (lower.contains("stay home") || lower.contains("staying home") || lower.contains("not going") || lower == "off") {
-                    statusBridge.disarmForToday("Staying home")
-                    val answer = "Disarmed for today."
-                    _state.value = _state.value.copy(
-                        stage = VoiceStage.IDLE,
-                        response = answer,
-                        log = (_state.value.log + "You: $transcript\nAutoMate: $answer").takeLast(20)
-                    )
-                    refreshModelState()
+                } else if (lower.contains("stay home") || lower.contains("staying home") || lower.contains("not going") || lower == "disarm" || lower == "off") {
+                    statusBridge.disarmForToday("Voice command")
+                    respond("Disarmed for today.")
+                    return@launch
+                } else if (lower.contains("time in") || lower.contains("clock in") || lower.contains("punch in") || lower.contains("check in")) {
+                    statusBridge.timeIn()
+                    respond("Marking time in now.")
+                    return@launch
+                } else if (lower.contains("time out") || lower.contains("clock out") || lower.contains("punch out") || lower.contains("check out") || lower.contains("leaving")) {
+                    statusBridge.timeOut(force = true)
+                    respond("Recording time out now. Have a good evening!")
+                    return@launch
+                } else if (lower.contains("timesheet") || lower.contains("time sheet")) {
+                    statusBridge.fillTimesheet()
+                    respond("Starting timesheet automation in the background.")
+                    return@launch
+                } else if (lower.contains("metro") || lower.contains("ticket")) {
+                    statusBridge.startMetroTicketFlow()
+                    respond("Opening Mumbai Metro booking for you.")
+                    return@launch
+                } else if (lower.contains("status") || lower.contains("how many hours") || lower.contains("hours") || lower.contains("attendance") || lower.contains("when")) {
+                    val isTimedIn = variableStore.isTimedInToday()
+                    val epochMs = variableStore.getVariable("time_in_epoch_ms")?.toLongOrNull()
+                    if (isTimedIn && epochMs != null) {
+                        val shiftMs = TaskRunner.getShiftDurationMs()
+                        val shiftLabel = TaskRunner.getShiftLabel()
+                        val now = System.currentTimeMillis()
+                        val elapsedMs = maxOf(0L, now - epochMs)
+                        val elapsedHours = elapsedMs / 3600_000L
+                        val elapsedMins = (elapsedMs % 3600_000L) / 60_000L
+                        val targetTime = java.text.SimpleDateFormat("hh:mm a", java.util.Locale.US).format(java.util.Date(epochMs + shiftMs))
+                        respond("You have worked $elapsedHours hours and $elapsedMins minutes. Your $shiftLabel shift ends at $targetTime.")
+                    } else if (isTimedIn) {
+                        respond("You are clocked in for today.")
+                    } else {
+                        val armed = variableStore.isArmed()
+                        if (armed) {
+                            respond("You are not clocked in yet. AutoMate is armed for office arrival.")
+                        } else {
+                            respond("You are not clocked in yet today.")
+                        }
+                    }
                     return@launch
                 }
 

@@ -338,18 +338,11 @@ class TriggerManager @Inject constructor(
 
     // === GPS-based Geofence Entry Detection (3-second checks) ===
 
-    // A single inside reading is not enough: passing the office on the way to
-    // somewhere else would otherwise check the user in. Stay inside this long.
-    // Kept short because the 2 km approach mini-map already shows the live
-    // approach, and the user wants the action to fire as fast as possible.
-    private val ENTRY_DWELL_MS = 8_000L
+    // Short aggressive dwell so office arrivals trigger quickly without false drive-bys.
+    private val ENTRY_DWELL_MS = 2_000L
 
-    // After a failed time-in attempt, wait this long before trying again while
-    // the user remains inside the fence.
-    // Retries are spaced out: when a time-in attempt fails, this is how long before
-    // the arrival check tries again. 5 minutes reopened Beehive on the user's screen
-    // every few minutes through a failed morning; 10 keeps it calm.
-    private val ARRIVAL_RETRY_COOLDOWN_MS = 10 * 60_000L
+    // Spaced out retry cooldown if punch fails
+    private val ARRIVAL_RETRY_COOLDOWN_MS = 30_000L
 
     private var insideSinceMs = 0L
     private var lastArrivalFireMs = 0L
@@ -534,8 +527,8 @@ class TriggerManager @Inject constructor(
             return
         }
 
-        // Bad accuracy would fire a time-in while the user is still walking to the office.
-        if (currentLocation.hasAccuracy() && currentLocation.accuracy > 100f) {
+        // Filter out absurdly inaccurate cell-tower fixes (>200m) while allowing indoor fused/Wi-Fi fixes
+        if (currentLocation.hasAccuracy() && currentLocation.accuracy > 200f) {
             Log.d(TAG, "Entry check skipped: accuracy ${currentLocation.accuracy}m")
             return
         }
@@ -585,7 +578,7 @@ class TriggerManager @Inject constructor(
     // Leaving must hold this long before the check-out fires, so a lunch walk or a
     // quick errand outside the fence does not end the work day. Overridable with
     // the "exit_watch_dwell_minutes" variable.
-    private val DEFAULT_EXIT_DWELL_MINUTES = 10f
+    private val DEFAULT_EXIT_DWELL_MINUTES = 2f
 
     private var outsideSinceMs = 0L
 
@@ -628,15 +621,15 @@ class TriggerManager @Inject constructor(
         Log.d(TAG, "Distance from nearest client '${nearest.name}': ${distance}m (accuracy: ${currentLocation.accuracy}m)")
 
         // Poor accuracy would cause both false time-ins and false time-outs.
-        if (currentLocation.accuracy > 100f) {
+        if (currentLocation.hasAccuracy() && currentLocation.accuracy > 200f) {
             Log.d(TAG, "GPS accuracy too low (${currentLocation.accuracy}m), skipping exit check")
             return
         }
 
-        // Never fire a time-out while still inside the office geofence radius,
-        // otherwise time-in (200m) and time-out (120m default) can fight each other.
-        val exitDistance = variableStore.getVariable("exit_watch_distance")?.toFloatOrNull() ?: 500f
-        val effectiveExit = maxOf(exitDistance, 50f)
+        // Use the office location's geofence radius as the baseline, with user exit distance setting
+        val baseRadius = nearest.radiusMeters
+        val exitSetting = variableStore.getVariable("exit_watch_distance")?.toFloatOrNull() ?: baseRadius
+        val effectiveExit = maxOf(baseRadius, exitSetting)
 
         if (distance <= effectiveExit) {
             if (outsideSinceMs != 0L) {

@@ -48,6 +48,7 @@ class KeepAliveService : Service() {
     private var fusedCallback: LocationCallback? = null
     private var fusedIntervalMs = DEFAULT_INTERVAL_MS
     private var isLocationTracking = false
+    private var tickerJob: Job? = null
 
     override fun onCreate() {
         running = true
@@ -57,6 +58,14 @@ class KeepAliveService : Service() {
         startForeground(NOTIFICATION_ID, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
         acquireWakeLock()
         startWatchdog()
+
+        // Periodic 60s ticker to update covered hours in notification bar live
+        tickerJob = scope.launch {
+            while (isActive) {
+                delay(60_000L)
+                refreshForegroundNotification()
+            }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -212,6 +221,7 @@ class KeepAliveService : Service() {
         running = false
         super.onDestroy()
         watchdogJob?.cancel()
+        tickerJob?.cancel()
         stopForegroundLocationTracking()
         releaseWakeLock()
         scope.cancel()
@@ -267,13 +277,8 @@ class KeepAliveService : Service() {
             Log.w(TAG, "KeepAliveService could not query variableStore: ${e.message}")
         }
 
-        val cal = java.util.Calendar.getInstance()
-        val isSaturday = cal.get(java.util.Calendar.DAY_OF_WEEK) == java.util.Calendar.SATURDAY
-        val shiftDurationMs = if (isSaturday) {
-            7L * 3600_000L // Saturday: strictly 7 hours
-        } else {
-            8L * 3600_000L + 30L * 60_000L // Weekdays: strictly 8 hours 30 mins
-        }
+        val shiftDurationMs = TaskRunner.getShiftDurationMs()
+        val shiftLabel = TaskRunner.getShiftLabel()
 
         val timeFormat = java.text.SimpleDateFormat("hh:mm a", java.util.Locale.US)
         val title: String
@@ -283,11 +288,21 @@ class KeepAliveService : Service() {
             val timeInStr = timeFormat.format(java.util.Date(timeInMs))
             val timeOutMs = timeInMs + shiftDurationMs
             val timeOutStr = timeFormat.format(java.util.Date(timeOutMs))
-            val shiftLabel = if (isSaturday) "7h Saturday" else "8h 30m"
             val modeLabel = if (isWfh) "WFH" else "Office"
 
+            val elapsedMs = maxOf(0L, System.currentTimeMillis() - timeInMs)
+            val coveredH = elapsedMs / 3600_000L
+            val coveredM = (elapsedMs % 3600_000L) / 60_000L
+
+            val remainingMs = maxOf(0L, timeOutMs - System.currentTimeMillis())
+            val remH = remainingMs / 3600_000L
+            val remM = (remainingMs % 3600_000L) / 60_000L
+
+            val totalH = shiftDurationMs / 3600_000L
+            val totalM = (shiftDurationMs % 3600_000L) / 60_000L
+
             title = "Clocked In ($timeInStr) • Out at $timeOutStr"
-            text = "Time Out at $timeOutStr ($shiftLabel shift, $modeLabel) • Auto checkout active"
+            text = "Covered: ${coveredH}h ${coveredM}m / ${totalH}h ${totalM}m • Left: ${remH}h ${remM}m ($modeLabel, $shiftLabel)"
         } else if (isTimedIn) {
             title = "Clocked In Today"
             text = "Attendance recorded • Auto-exit active"
