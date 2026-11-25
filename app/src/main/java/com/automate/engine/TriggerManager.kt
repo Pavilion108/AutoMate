@@ -527,9 +527,9 @@ class TriggerManager @Inject constructor(
             return
         }
 
-        // Filter out absurdly inaccurate cell-tower fixes (>200m) while allowing indoor fused/Wi-Fi fixes
-        if (currentLocation.hasAccuracy() && currentLocation.accuracy > 200f) {
-            Log.d(TAG, "Entry check skipped: accuracy ${currentLocation.accuracy}m")
+        // Filter out absurdly inaccurate fixes (>350m) while allowing indoor fused/Wi-Fi fixes
+        if (currentLocation.hasAccuracy() && currentLocation.accuracy > 350f) {
+            Log.d(TAG, "Entry check skipped: accuracy ${currentLocation.accuracy}m (> 350m)")
             return
         }
 
@@ -620,16 +620,16 @@ class TriggerManager @Inject constructor(
         val distance = currentLocation.distanceTo(target)
         Log.d(TAG, "Distance from nearest client '${nearest.name}': ${distance}m (accuracy: ${currentLocation.accuracy}m)")
 
-        // Poor accuracy would cause both false time-ins and false time-outs.
-        if (currentLocation.hasAccuracy() && currentLocation.accuracy > 200f) {
-            Log.d(TAG, "GPS accuracy too low (${currentLocation.accuracy}m), skipping exit check")
+        // Allow indoor fused/Wi-Fi fixes with accuracy up to 350m
+        if (currentLocation.hasAccuracy() && currentLocation.accuracy > 350f) {
+            Log.d(TAG, "GPS accuracy too low (${currentLocation.accuracy}m > 350m), skipping exit check")
             return
         }
 
-        // Use the office location's geofence radius as the baseline, with user exit distance setting
+        // Use the office location's geofence radius as the baseline, or user exit distance setting if set
         val baseRadius = nearest.radiusMeters
         val exitSetting = variableStore.getVariable("exit_watch_distance")?.toFloatOrNull() ?: baseRadius
-        val effectiveExit = maxOf(baseRadius, exitSetting)
+        val effectiveExit = if (exitSetting > 0f) exitSetting else baseRadius
 
         if (distance <= effectiveExit) {
             if (outsideSinceMs != 0L) {

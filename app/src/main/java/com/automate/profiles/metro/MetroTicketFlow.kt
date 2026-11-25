@@ -48,7 +48,9 @@ class MetroTicketFlow @Inject constructor(
         job?.cancel()
         job = scope.launch {
             acquireWakeLock()
-            Log.i(TAG, "Starting Browser-Level Metro Ticket booking flow (override=$tripTypeOverride)")
+            val tripType = tripTypeOverride ?: runCatching { variableStore.getStringVariable("metro_trip_type") }
+                .getOrDefault("").ifEmpty { MetroTicketProfile.DEFAULT_TRIP_TYPE }
+            Log.i(TAG, "Starting Browser-Level Headless Metro Ticket booking flow (tripType=$tripType)")
             runCatching { variableStore.setVariable("metro_booking_active", "true", "BOOLEAN") }
 
             val botNumber = runCatching { variableStore.getStringVariable("metro_bot_number") }
@@ -62,33 +64,42 @@ class MetroTicketFlow @Inject constructor(
             }
             val destination = runCatching { variableStore.getStringVariable("metro_dest_station") }
                 .getOrDefault("").ifEmpty { MetroTicketProfile.DEFAULT_DESTINATION }
-            val tripType = tripTypeOverride ?: runCatching { variableStore.getStringVariable("metro_trip_type") }
-                .getOrDefault("").ifEmpty { MetroTicketProfile.DEFAULT_TRIP_TYPE }
-            val message = runCatching { variableStore.getStringVariable("metro_initial_message") }
-                .getOrDefault("").ifEmpty { MetroTicketProfile.DEFAULT_INITIAL_MESSAGE }
 
-            Log.i(TAG, "Config: bot=$botNumber, from=$source, to=$destination, type=$tripType, msg=$message")
-            sendNotification("Booking Metro Ticket", "Opening WhatsApp Metro booking ($tripType: $source to $destination)...")
-            speaker.speak("Opening Mumbai Metro booking for you.")
+            Log.i(TAG, "Config: bot=$botNumber, from=$source, to=$destination, type=$tripType")
+            sendNotification("Booking Metro Ticket", "Dispatched to cloud browser: $tripType ($source to $destination)...")
+            speaker.speak("Booking $tripType Mumbai Metro ticket for $source to $destination via cloud browser.")
 
             try {
-                // 1. Launch WhatsApp bot chat directly into +919670008889 with 'Hi' pre-filled
-                launchBotChat(botNumber, message.ifBlank { "Hi" })
+                // Headless browser-level booking: ZERO phone-side WhatsApp app interaction
+                val triggered = CodespacePipeline.triggerMetroBooking(variableStore, tripType)
+                if (triggered) {
+                    Log.i(TAG, "Cloud metro booking triggered. Polling for ticket QR...")
+                    sendNotification("Booking in Progress", "Order active in cloud browser ($tripType). Awaiting confirmation...")
 
-                // 2. Also dispatch to cloud pipeline
-                CodespacePipeline.triggerMetroBooking(variableStore, tripType)
-
-                // 3. Display outward ticket on watch if already present
-                val hasTicket = isOutwardTicketReady()
-                if (hasTicket) {
-                    val isNear = checkNearStation()
-                    if (isNear) {
-                        Log.i(TAG, "User near departure station — displaying Outward Ticket on watch immediately")
-                        showOutwardTicketOnWatch()
-                    } else {
-                        Log.i(TAG, "Ticket ready! Outward Ticket will display on watch when arriving near station")
-                        sendNotification("Metro Ticket Ready", "QR Code ready. Will show on watch near station.")
+                    val isReturn = tripType.equals("Return", ignoreCase = true)
+                    var ticketFound = false
+                    for (attempt in 1..6) {
+                        delay(3500)
+                        val ok = CodespacePipeline.fetchMetroTicket(context, variableStore, isReturn = false)
+                        if (ok) {
+                            ticketFound = true
+                            if (isReturn) {
+                                CodespacePipeline.fetchMetroTicket(context, variableStore, isReturn = true)
+                            }
+                            break
+                        }
                     }
+
+                    if (ticketFound || isOutwardTicketReady()) {
+                        Log.i(TAG, "Ticket QR ready — updating watch status and phone notification")
+                        showOutwardTicketOnWatch()
+                        sendNotification("Metro Ticket Ready", "QR Code ready. Gate scan active.")
+                    } else {
+                        Log.i(TAG, "Order placed in cloud browser. Ticket will sync when payment is confirmed.")
+                        sendNotification("Booking Dispatched", "Order placed in browser. Complete UPI payment to release QR.")
+                    }
+                } else {
+                    sendNotification("Booking Warning", "Could not reach cloud relay. Please verify network.")
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "Metro ticket flow error", e)
@@ -105,31 +116,6 @@ class MetroTicketFlow @Inject constructor(
         job?.cancel()
         job = null
         releaseWakeLock()
-    }
-
-    private fun launchBotChat(botNumber: String, message: String): Boolean {
-        return try {
-            val clean = botNumber.replace("+", "").replace(" ", "").replace("-", "")
-            val encodedMsg = URLEncoder.encode(message, "UTF-8")
-            val uri = Uri.parse("https://api.whatsapp.com/send?phone=$clean&text=$encodedMsg")
-            val intent = Intent(Intent.ACTION_VIEW, uri).apply {
-                setPackage("com.whatsapp")
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-            }
-            try {
-                context.startActivity(intent)
-            } catch (_: Exception) {
-                val fallbackIntent = Intent(Intent.ACTION_VIEW, uri).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                }
-                context.startActivity(fallbackIntent)
-            }
-            Log.i(TAG, "Launched WhatsApp deep link for $clean")
-            true
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to launch WhatsApp deep link", e)
-            false
-        }
     }
 
     private fun saveTicketBitmap(bitmap: Bitmap, isReturn: Boolean) {
@@ -201,7 +187,7 @@ class MetroTicketFlow @Inject constructor(
         val subtitle = if (bitmap != null) {
             if (isReturn) "Azad Nagar to Andheri | Gate Scan Ready" else "Andheri to Azad Nagar | Gate Scan Ready"
         } else {
-            "Open WhatsApp to complete fare payment."
+            "Order active in browser. Complete UPI payment to release QR."
         }
         val notifId = if (isReturn) 9902 else 9901
 

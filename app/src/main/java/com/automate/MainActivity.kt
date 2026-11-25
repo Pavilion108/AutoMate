@@ -92,10 +92,10 @@ class MainActivity : ComponentActivity() {
                 openVoiceRequest = true
             }
             "MORNING_PROMPT" -> {
-                taskRunner.sendMorningPrompt()
+                Log.i("MainActivity", "Opened from MORNING_PROMPT — displaying morning choice dialog")
             }
             "TIME_OUT_PROMPT" -> {
-                taskRunner.sendTimeOutPrompt()
+                Log.i("MainActivity", "Opened from TIME_OUT_PROMPT — displaying 'Are you about to leave?' dialog")
             }
             "METRO_PROMPT" -> {
                 taskRunner.sendMetroPrompt()

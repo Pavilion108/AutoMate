@@ -103,6 +103,10 @@ class TaskRunner @Inject constructor(
             context, 100, intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+        val fullScreenPending = PendingIntent.getActivity(
+            context, 105, intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
 
         val officeIntent = Intent(context, com.automate.geofence.GeofenceBroadcastReceiver::class.java).apply {
             action = "MORNING_RESPONSE"
@@ -141,6 +145,7 @@ class TaskRunner @Inject constructor(
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setContentIntent(pendingIntent)
+            .setFullScreenIntent(fullScreenPending, true)
             .setAutoCancel(true)
             .addAction(android.R.drawable.ic_menu_send, "Office", officePending)
             .addAction(android.R.drawable.ic_menu_compass, "Work From Home", wfhPending)
@@ -153,13 +158,14 @@ class TaskRunner @Inject constructor(
         manager.notify(notificationId++, notification)
         Log.i(TAG, "Morning prompt sent with Office, WFH, and Stay Home options")
 
-        // Spoken announcement aloud so the user actually hears it every morning
+        // Persist prompt state for in-app UI popup dialog
         scope.launch {
+            variableStore.setVariable("pending_prompt", "MORNING")
             announceMorningPromptWithBriefing()
         }
     }
 
-    suspend fun announceMorningPromptWithBriefing() {
+    suspend fun announceMorningPromptWithBriefing(isPostPunch: Boolean = false) {
         val promptQuestion = "Are you going to the office today, working from home, or taking the day off?"
         val dayFormat = java.text.SimpleDateFormat("EEEE, MMMM d", java.util.Locale.US)
         val todayStr = dayFormat.format(java.util.Date())
@@ -192,18 +198,27 @@ class TaskRunner @Inject constructor(
                 } else {
                     "Notice: you have ${notices.dropLast(1).joinToString(", ")} and ${notices.last()}."
                 }
-                "Good morning. Today is $todayStr. $regText $promptQuestion"
+                "Today is $todayStr. $regText"
             } else {
-                "Good morning. Today is $todayStr. Your timesheets and attendance are up to date. $promptQuestion"
-            }
-        } else {
-            if (!speech.contains("going", ignoreCase = true) && !speech.contains("office", ignoreCase = true)) {
-                speech = "$speech $promptQuestion"
+                "Today is $todayStr. Your timesheets and attendance are up to date."
             }
         }
 
-        Log.i(TAG, "Speaking morning prompt aloud: $speech")
-        speaker.speak(speech)
+        variableStore.setVariable("morning_prompt_notice", speech)
+
+        val fullSpeech = if (isPostPunch) {
+            val leaveClock = leaveCheckClockTime()
+            "Time in recorded successfully. Evaluated time out is at $leaveClock. Have a productive day!"
+        } else {
+            if (!speech.contains("going", ignoreCase = true) && !speech.contains("office", ignoreCase = true)) {
+                "$speech $promptQuestion"
+            } else {
+                speech
+            }
+        }
+
+        Log.i(TAG, "Speaking morning prompt aloud: $fullSpeech")
+        speaker.speak(fullSpeech)
     }
 
     fun handleMorningResponse(goingToWork: Boolean) {
@@ -213,6 +228,7 @@ class TaskRunner @Inject constructor(
     fun handleMorningResponse(choice: MorningChoice) {
         cancelPrompt(morningPromptNotifId)
         scope.launch {
+            variableStore.setVariable("pending_prompt", "")
             when (choice) {
                 MorningChoice.OFFICE -> {
                     variableStore.setWorkFromHome(false)
@@ -878,6 +894,7 @@ class TaskRunner @Inject constructor(
             "Time-In Recorded",
             "Evaluated Time-Out at $leaveClock."
         )
+        // Clean direct confirmation — NO regularization warnings after time-in!
         speaker.speak("Time in recorded successfully. Evaluated time out is at $leaveClock. Have a productive day!")
     }
 
@@ -931,10 +948,18 @@ class TaskRunner @Inject constructor(
         var due = base + workHoursMs
         if (due < now + 60_000L) due = now + 60_000L
 
-        scheduleLeaveAlarm(due, second = false)
-        scheduleLeaveAlarm(due + 90 * 60_000L, second = true)
-        scheduleCheckoutWatch(maxOf(due - 3_600_000L, now + 60_000L))
-        Log.i(TAG, "Leave prompts armed for ${java.text.SimpleDateFormat("h:mm a", java.util.Locale.US).format(java.util.Date(due))}")
+        // Primary "Are you about to leave?" prompt is scheduled 30 MINUTES BEFORE evaluated shift completion
+        val prompt30MinBefore = maxOf(due - 30 * 60_000L, now + 15_000L)
+        scheduleLeaveAlarm(prompt30MinBefore, second = false)
+
+        // Secondary prompt at shift completion
+        scheduleLeaveAlarm(due, second = true)
+
+        // Wake checkout window ahead of the 30-minute prompt
+        scheduleCheckoutWatch(maxOf(prompt30MinBefore - 30 * 60_000L, now + 15_000L))
+
+        val sdf = java.text.SimpleDateFormat("hh:mm a", java.util.Locale.US)
+        Log.i(TAG, "Leave prompts armed: 30-min warning at ${sdf.format(java.util.Date(prompt30MinBefore))}, shift ends at ${sdf.format(java.util.Date(due))}")
     }
 
 
@@ -1024,13 +1049,16 @@ class TaskRunner @Inject constructor(
     }
 
     fun sendTimeOutPrompt(firstPrompt: Boolean = false) {
-        // Tapping the body just opens the app — the prompt itself stays pending until
-        // its action is answered.
         val intent = Intent(context, MainActivity::class.java).apply {
+            action = "TIME_OUT_PROMPT"
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
         val pendingIntent = PendingIntent.getActivity(
             context, 200, intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val fullScreenPending = PendingIntent.getActivity(
+            context, 205, intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
@@ -1043,39 +1071,77 @@ class TaskRunner @Inject constructor(
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val title = if (firstPrompt) "About to leave?" else "Time to check out!"
-        val body = if (firstPrompt) "Work hours done. Leaving soon?" else "Still here? Ready to time-out?"
+        val cancelIntent = Intent(context, com.automate.geofence.GeofenceBroadcastReceiver::class.java).apply {
+            action = "TIME_OUT_RESPONSE"
+            putExtra("watch_location", false)
+        }
+        val cancelPending = PendingIntent.getBroadcast(
+            context, 202, cancelIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
 
-        // Single answer action: the notification waits, and answering it closes the
-        // question and switches the leave monitoring on. There is no "No" that times
-        // out on the spot — the location check handles the actual checkout.
+        val punchIn = runBlocking { variableStore.getVariable("time_in_epoch_ms")?.toLongOrNull() }
+        val shiftMs = getShiftDurationMs()
+        val targetOutMs = if (punchIn != null) punchIn + shiftMs else System.currentTimeMillis() + 30 * 60_000L
+        val targetClock = java.text.SimpleDateFormat("hh:mm a", java.util.Locale.US).format(java.util.Date(targetOutMs))
+
+        val title = if (firstPrompt) "Are you about to leave?" else "Shift Complete: Ready to leave?"
+        val body = if (firstPrompt) {
+            "30 minutes remaining (shift ends at $targetClock). Are you about to leave?"
+        } else {
+            "Shift completed at $targetClock. Are you going to leave now?"
+        }
+
         val notification = NotificationCompat.Builder(context, AutoMateApp.CHANNEL_MORNING_PROMPT)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .setContentTitle(title)
             .setContentText(body)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setContentIntent(pendingIntent)
+            .setFullScreenIntent(fullScreenPending, true)
             .setAutoCancel(true)
-            .addAction(android.R.drawable.ic_menu_mylocation, "Yes, watch me", watchPending)
+            .addAction(android.R.drawable.ic_menu_mylocation, "Yes, I am leaving", watchPending)
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "No, still working", cancelPending)
             .build()
 
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         cancelPrompt(timeOutPromptNotifId)
         timeOutPromptNotifId = notificationId
         manager.notify(notificationId++, notification)
+
+        // Wake screen
+        try {
+            val pm = context.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+            val wl = pm?.newWakeLock(
+                android.os.PowerManager.SCREEN_BRIGHT_WAKE_LOCK or android.os.PowerManager.ACQUIRE_CAUSES_WAKEUP,
+                "automate:timeout_prompt_wake"
+            )
+            wl?.acquire(8_000L)
+        } catch (_: Exception) {}
+
+        // Persist prompt state so in-app UI popup dialog displays waiting for user
+        scope.launch {
+            variableStore.setVariable("pending_prompt", "TIMEOUT")
+            variableStore.setVariable("timeout_target_clock", targetClock)
+            variableStore.setVariable("timeout_is_first", firstPrompt.toString())
+        }
+
+        speaker.speak(if (firstPrompt) "Thirty minutes remaining until time out. Are you about to leave?" else "Your shift is complete. Are you about to leave?")
     }
 
     fun handleTimeOutResponse(watchLocation: Boolean) {
         cancelPrompt(timeOutPromptNotifId)
         scope.launch {
+            variableStore.setVariable("pending_prompt", "")
             if (watchLocation) {
-                Log.i(TAG, "User chose 'Yes, watch me' — enabling exit watch")
+                Log.i(TAG, "User answered 'Yes, I am leaving' — enabling exit watch")
                 variableStore.setExitWatch(true)
                 KeepAliveService.start(context)
                 triggerManagerProvider.get().enableGeofences()
                 triggerManagerProvider.get().startLocationTracking()
-                showStatusNotification("Watching Location", "Will time-out when you leave the office")
+                showStatusNotification("Watching Location", "Will record time-out when you exit the office geofence")
+                speaker.speak("Exit watch started. I will record your time-out when you exit the office.")
 
                 // Trigger Return Ticket on Watch if ready
                 if (metroTicketFlow.isReturnTicketReady()) {
@@ -1083,7 +1149,10 @@ class TaskRunner @Inject constructor(
                     metroTicketFlow.showReturnTicketOnWatch()
                 }
             } else {
-                Log.i(TAG, "Time-out prompt dismissed/cancelled without 'Yes, watch me' — exit watch NOT enabled, no checkout performed")
+                Log.i(TAG, "User answered 'No, still working' — exit watch NOT armed")
+                variableStore.setExitWatch(false)
+                showStatusNotification("Still Working", "Exit watch disarmed. Shift continues.")
+                speaker.speak("Continuing work. Exit watch is not armed.")
             }
         }
     }
@@ -1214,8 +1283,9 @@ class TaskRunner @Inject constructor(
 
     // === Metro Ticket Flow ===
 
-    fun startMetroTicketFlow() {
-        metroTicketFlow.start()
+    @JvmOverloads
+    fun startMetroTicketFlow(tripType: String? = null) {
+        metroTicketFlow.start(tripType)
     }
 
     fun cancelMetroTicketFlow() {

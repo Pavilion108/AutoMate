@@ -205,8 +205,9 @@ class AgentController @Inject constructor(
                     respond("Starting timesheet automation in the background.")
                     return@launch
                 } else if (lower.contains("metro") || lower.contains("ticket")) {
-                    statusBridge.startMetroTicketFlow()
-                    respond("Opening Mumbai Metro booking for you.")
+                    val tripType = if (lower.contains("return") || lower.contains("round")) "Return" else "Single"
+                    statusBridge.startMetroTicketFlow(tripType)
+                    respond("Booking $tripType Mumbai Metro ticket via cloud browser.")
                     return@launch
                 } else if (lower.contains("status") || lower.contains("how many hours") || lower.contains("hours") || lower.contains("attendance") || lower.contains("when")) {
                     val isTimedIn = variableStore.isTimedInToday()

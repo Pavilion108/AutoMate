@@ -29,9 +29,11 @@ class GeofenceBroadcastReceiver : BroadcastReceiver() {
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
     override fun onReceive(context: Context, intent: Intent) {
-        Log.i(TAG, "Received broadcast: action=${intent.action}, extras=${intent.extras}")
+        val testAction = intent.getStringExtra("test")
+        val effectiveAction = testAction ?: intent.action
+        Log.i(TAG, "Received broadcast: rawAction=${intent.action}, testExtra=$testAction, effectiveAction=$effectiveAction, extras=${intent.extras}")
 
-        when (intent.action) {
+        when (effectiveAction) {
             // Geofence transitions — Play Services sends with the PendingIntent's action
             "com.automate.GEOFENCE_TRANSITION",
             null -> {
@@ -141,6 +143,14 @@ class GeofenceBroadcastReceiver : BroadcastReceiver() {
                 }
             }
 
+            // Test: manually trigger the "Are you about to leave?" prompt
+            "TEST_TIME_OUT_PROMPT" -> {
+                Log.i(TAG, "Test: triggering 'Are you about to leave?' prompt")
+                scope.launch {
+                    taskRunner.sendTimeOutPrompt(firstPrompt = true)
+                }
+            }
+
             // Refresh location — force immediate GPS fix
             "com.automate.REFRESH_LOCATION" -> {
                 scope.launch {
@@ -189,12 +199,6 @@ class GeofenceBroadcastReceiver : BroadcastReceiver() {
             "SCHEDULE_TIMEOUT" -> {
                 Log.i(TAG, "Scheduling time-out prompts for manual time-in")
                 taskRunner.scheduleTimeOutPromptsForManualTimeIn()
-            }
-
-            // Manual test: send metro prompt
-            "TEST_METRO_PROMPT" -> {
-                Log.i(TAG, "Test mode: sending metro prompt")
-                taskRunner.sendMetroPrompt()
             }
 
             // Manual test: start metro ticket booking flow directly

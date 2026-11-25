@@ -4,6 +4,7 @@ import com.google.ai.edge.litertlm.Tool;
 import com.google.ai.edge.litertlm.ToolParam;
 import com.google.ai.edge.litertlm.ToolSet;
 
+import java.util.HashMap;
 import java.util.Map;
 
 import javax.inject.Inject;
@@ -63,6 +64,17 @@ public class AutoMateTools implements ToolSet {
     @SuppressWarnings("unchecked")
     public Map<String, Object> timeOut() {
         return block(c -> bridge.timeOut((Continuation) c));
+    }
+
+    @Tool(description = "Book a Mumbai Metro ticket (Single or Return journey) via the browser-level cloud pipeline without opening WhatsApp on the phone.")
+    public Map<String, Object> bookMetroTicket(
+            @ToolParam(description = "Trip type: 'Single' for one-way, 'Return' for round-trip. Defaults to 'Single'.") String tripType) {
+        String type = (tripType != null && !tripType.trim().isEmpty()) ? tripType.trim() : "Single";
+        bridge.startMetroTicketFlow(type);
+        Map<String, Object> out = new HashMap<>();
+        out.put("ok", true);
+        out.put("message", "Dispatched " + type + " metro ticket booking to browser pipeline.");
+        return out;
     }
 
     @Tool(description = "Refresh the current GPS location and re-check it against saved office geofences.")

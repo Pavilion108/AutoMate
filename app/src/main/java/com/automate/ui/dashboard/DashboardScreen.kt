@@ -339,6 +339,92 @@ fun DashboardScreen(
             }
         )
     }
+
+    // In-App Pop-Up Dialog for Time-Out "Are you about to leave?" prompt
+    if (uiState.pendingPrompt == "TIMEOUT") {
+        AlertDialog(
+            onDismissRequest = { /* wait for user input */ },
+            icon = { Icon(Icons.Default.DirectionsWalk, contentDescription = null) },
+            title = {
+                Text(
+                    if (uiState.timeoutIsFirst) "Are you about to leave?"
+                    else "Shift Complete: Ready to leave?"
+                )
+            },
+            text = {
+                val endTarget = if (uiState.timeoutTargetClock.isNotBlank()) " (shift ends at ${uiState.timeoutTargetClock})" else ""
+                Text(
+                    if (uiState.timeoutIsFirst)
+                        "30 minutes remaining before shift completion$endTarget. Are you about to leave?"
+                    else
+                        "Shift completed$endTarget. Are you going to leave now?"
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = { viewModel.respondTimeOut(true) }
+                ) {
+                    Text("Yes, I am leaving")
+                }
+            },
+            dismissButton = {
+                OutlinedButton(
+                    onClick = { viewModel.respondTimeOut(false) }
+                ) {
+                    Text("No, still working")
+                }
+            }
+        )
+    }
+
+    // In-App Pop-Up Dialog for Morning Briefing & Attendance Choice
+    if (uiState.pendingPrompt == "MORNING") {
+        AlertDialog(
+            onDismissRequest = { /* wait for user input */ },
+            icon = { Icon(Icons.Default.WbSunny, contentDescription = null) },
+            title = { Text("Going to work today?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (uiState.pendingPromptNotice.isNotBlank()) {
+                        Text(
+                            uiState.pendingPromptNotice,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Text("Are you going to the office today, working from home, or taking the day off?")
+                }
+            },
+            confirmButton = {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Button(
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
+                        onClick = { viewModel.respondMorning(com.automate.engine.TaskRunner.MorningChoice.OFFICE) }
+                    ) {
+                        Text("Office", maxLines = 1)
+                    }
+                    FilledTonalButton(
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
+                        onClick = { viewModel.respondMorning(com.automate.engine.TaskRunner.MorningChoice.WFH) }
+                    ) {
+                        Text("WFH", maxLines = 1)
+                    }
+                    OutlinedButton(
+                        modifier = Modifier.weight(1.2f),
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
+                        onClick = { viewModel.respondMorning(com.automate.engine.TaskRunner.MorningChoice.HOME) }
+                    ) {
+                        Text("Stay Home", maxLines = 1)
+                    }
+                }
+            }
+        )
+    }
 }
 
 @Composable

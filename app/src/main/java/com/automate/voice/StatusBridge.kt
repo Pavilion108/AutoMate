@@ -75,8 +75,9 @@ class StatusBridge @Inject constructor(
         return mapOf("ok" to res.ok, "detail" to res.detail)
     }
 
-    fun startMetroTicketFlow() {
-        taskRunner.startMetroTicketFlow()
+    @JvmOverloads
+    fun startMetroTicketFlow(tripType: String? = null) {
+        taskRunner.startMetroTicketFlow(tripType)
     }
 
     suspend fun refreshLocation(): Map<String, Any> {

@@ -59,7 +59,11 @@ data class DashboardUiState(
     val canDrawOverlays: Boolean = false,
     val isClockedIn: Boolean = false,
     val isWorkFromHome: Boolean = false,
-    val attendanceStatusText: String = "Not Clocked In"
+    val attendanceStatusText: String = "Not Clocked In",
+    val pendingPrompt: String = "",
+    val pendingPromptNotice: String = "",
+    val timeoutTargetClock: String = "",
+    val timeoutIsFirst: Boolean = true
 )
 
 @HiltViewModel
@@ -159,12 +163,21 @@ class DashboardViewModel @Inject constructor(
                     else -> "Not Clocked In"
                 }
 
+                val pendingPrompt = variables["pending_prompt"] ?: ""
+                val pendingPromptNotice = variables["morning_prompt_notice"] ?: ""
+                val timeoutTargetClock = variables["timeout_target_clock"] ?: ""
+                val timeoutIsFirst = variables["timeout_is_first"]?.toBooleanStrictOrNull() ?: true
+
                 DashboardUiState(
                     isGeofenceEnabled = locations.isNotEmpty(),
                     isArmed = isArmed,
                     isClockedIn = isTimedIn,
                     isWorkFromHome = isWfh,
                     attendanceStatusText = attendanceText,
+                    pendingPrompt = pendingPrompt,
+                    pendingPromptNotice = pendingPromptNotice,
+                    timeoutTargetClock = timeoutTargetClock,
+                    timeoutIsFirst = timeoutIsFirst,
                     tasks = tasks.map { task ->
                         TaskUiModel(
                             id = task.id,
@@ -193,7 +206,12 @@ class DashboardViewModel @Inject constructor(
                         isGeofenceEnabled = state.isGeofenceEnabled,
                         isArmed = state.isArmed,
                         isClockedIn = state.isClockedIn,
+                        isWorkFromHome = state.isWorkFromHome,
                         attendanceStatusText = state.attendanceStatusText,
+                        pendingPrompt = state.pendingPrompt,
+                        pendingPromptNotice = state.pendingPromptNotice,
+                        timeoutTargetClock = state.timeoutTargetClock,
+                        timeoutIsFirst = state.timeoutIsFirst,
                         tasks = state.tasks,
                         locations = state.locations,
                         isPipelineDry = isPipelineDry(),
@@ -280,6 +298,14 @@ class DashboardViewModel @Inject constructor(
         }
     }
 
+    fun respondTimeOut(yesLeaving: Boolean) {
+        taskRunner.handleTimeOutResponse(yesLeaving)
+    }
+
+    fun respondMorning(choice: com.automate.engine.TaskRunner.MorningChoice) {
+        taskRunner.handleMorningResponse(choice)
+    }
+
     private fun getTriggerDescription(task: Task): String {
         return when (task.trigger.type) {
             com.automate.domain.model.TriggerType.GEOFENCE_ENTER -> {
@@ -351,8 +377,8 @@ class DashboardViewModel @Inject constructor(
         }
     }
 
-    fun startMetroTicketBooking() {
-        taskRunner.startMetroTicketFlow()
+    fun startMetroTicketBooking(tripType: String? = null) {
+        taskRunner.startMetroTicketFlow(tripType)
     }
 
     /**
