@@ -63,7 +63,8 @@ data class DashboardUiState(
     val pendingPrompt: String = "",
     val pendingPromptNotice: String = "",
     val timeoutTargetClock: String = "",
-    val timeoutIsFirst: Boolean = true
+    val timeoutIsFirst: Boolean = true,
+    val qrBitmap: android.graphics.Bitmap? = null
 )
 
 @HiltViewModel
@@ -73,7 +74,8 @@ class DashboardViewModel @Inject constructor(
     private val taskRunner: TaskRunner,
     private val variableStore: VariableStore,
     private val triggerManager: TriggerManager,
-    private val beehiveMobileClient: com.automate.network.BeehiveMobileClient
+    private val beehiveMobileClient: com.automate.network.BeehiveMobileClient,
+    private val metroTicketFlow: com.automate.profiles.metro.MetroTicketFlow
 ) : AndroidViewModel(application) {
 
     companion object {
@@ -167,6 +169,11 @@ class DashboardViewModel @Inject constructor(
                 val pendingPromptNotice = variables["morning_prompt_notice"] ?: ""
                 val timeoutTargetClock = variables["timeout_target_clock"] ?: ""
                 val timeoutIsFirst = variables["timeout_is_first"]?.toBooleanStrictOrNull() ?: true
+                val qrBitmap = when (pendingPrompt) {
+                    "METRO_OUTWARD_ENTRY", "METRO_OUTWARD_EXIT" -> metroTicketFlow.getSavedTicketBitmap(isReturn = false)
+                    "METRO_RETURN" -> metroTicketFlow.getSavedTicketBitmap(isReturn = true)
+                    else -> null
+                }
 
                 DashboardUiState(
                     isGeofenceEnabled = locations.isNotEmpty(),
@@ -178,6 +185,7 @@ class DashboardViewModel @Inject constructor(
                     pendingPromptNotice = pendingPromptNotice,
                     timeoutTargetClock = timeoutTargetClock,
                     timeoutIsFirst = timeoutIsFirst,
+                    qrBitmap = qrBitmap,
                     tasks = tasks.map { task ->
                         TaskUiModel(
                             id = task.id,
@@ -212,6 +220,7 @@ class DashboardViewModel @Inject constructor(
                         pendingPromptNotice = state.pendingPromptNotice,
                         timeoutTargetClock = state.timeoutTargetClock,
                         timeoutIsFirst = state.timeoutIsFirst,
+                        qrBitmap = state.qrBitmap,
                         tasks = state.tasks,
                         locations = state.locations,
                         isPipelineDry = isPipelineDry(),
@@ -304,6 +313,24 @@ class DashboardViewModel @Inject constructor(
 
     fun respondMorning(choice: com.automate.engine.TaskRunner.MorningChoice) {
         taskRunner.handleMorningResponse(choice)
+    }
+
+    fun onMetroEntryScanned() {
+        metroTicketFlow.onOutwardEntryScanned()
+    }
+
+    fun onMetroExitScanned() {
+        metroTicketFlow.onOutwardExitScanned()
+    }
+
+    fun onMetroReturnScanned() {
+        metroTicketFlow.onReturnScanned()
+    }
+
+    fun dismissMetroQr() {
+        viewModelScope.launch {
+            variableStore.setVariable("pending_prompt", "")
+        }
     }
 
     private fun getTriggerDescription(task: Task): String {

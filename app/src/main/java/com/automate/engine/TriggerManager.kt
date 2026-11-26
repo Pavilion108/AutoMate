@@ -31,7 +31,8 @@ class TriggerManager @Inject constructor(
     @ApplicationContext private val context: Context,
     private val geofenceLocationDao: GeofenceLocationDao,
     private val variableStore: VariableStore,
-    private val taskRunner: TaskRunner
+    private val taskRunner: TaskRunner,
+    private val metroTicketFlowProvider: javax.inject.Provider<com.automate.profiles.metro.MetroTicketFlow>
 ) {
     private val fusedLocationClient: FusedLocationProviderClient =
         LocationServices.getFusedLocationProviderClient(context)
@@ -244,6 +245,7 @@ class TriggerManager @Inject constructor(
                     maybeShowNearbyMap(location)
                     checkGeofenceEntry(location)
                     checkDistanceFromTimeInLocation(location)
+                    checkReturnMovement(location)
                 }
             }
         }
@@ -640,20 +642,37 @@ class TriggerManager @Inject constructor(
         }
 
         val now = System.currentTimeMillis()
-        val dwellMinutes = variableStore.getVariable("exit_watch_dwell_minutes")?.toFloatOrNull()
-            ?: DEFAULT_EXIT_DWELL_MINUTES
-        val dwellMs = (dwellMinutes * 60_000L).toLong()
+        val dwellMs = 5_000L // 5s dwell to confirm outside radius reading
 
         if (outsideSinceMs == 0L) {
             outsideSinceMs = now
-            Log.i(TAG, "Left '${nearest.name}' (${distance}m > ${effectiveExit}m) — time-out in ${dwellMinutes.toInt()} min if not back")
+            Log.i(TAG, "Left '${nearest.name}' (${distance}m > ${effectiveExit}m) — triggering time-out")
             return
         }
         if (now - outsideSinceMs < dwellMs) return
 
         outsideSinceMs = 0
-        Log.i(TAG, "Away from '${nearest.name}' for ${dwellMinutes.toInt()} min — performing time-out")
+        Log.i(TAG, "Away from '${nearest.name}' for ${dwellMs / 1000}s (${distance}m > ${effectiveExit}m) — performing time-out")
         taskRunner.performTimeOut()
+    }
+
+    private suspend fun checkReturnMovement(currentLocation: Location) {
+        val exitWatch = variableStore.isExitWatch()
+        if (!exitWatch) return
+        val alreadyShown = variableStore.getVariable("return_qr_movement_shown") == "true"
+        if (alreadyShown) return
+
+        val startLat = variableStore.getVariable("timeout_response_lat")?.toDoubleOrNull()
+        val startLng = variableStore.getVariable("timeout_response_lng")?.toDoubleOrNull()
+        if (startLat == null || startLng == null) return
+
+        val dist = FloatArray(1)
+        Location.distanceBetween(startLat, startLng, currentLocation.latitude, currentLocation.longitude, dist)
+        if (dist[0] >= 5.0f) {
+            Log.i(TAG, "Movement > 5m detected (${dist[0]}m) after 'Yes' to about to leave — triggering return Metro QR code")
+            variableStore.setVariable("return_qr_movement_shown", "true", "BOOLEAN")
+            metroTicketFlowProvider.get().showReturnTicketFullPopup()
+        }
     }
 
     /**

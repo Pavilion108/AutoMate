@@ -246,6 +246,89 @@ class MetroTicketFlow @Inject constructor(
     fun saveRealTicket(bitmap: Bitmap, isReturn: Boolean) {
         saveTicketBitmap(bitmap, isReturn)
         showTicketOnWatch(isReturn)
+        if (!isReturn) {
+            showOutwardTicketFullPopup()
+        }
+    }
+
+    fun showOutwardTicketFullPopup() {
+        scope.launch {
+            variableStore.setVariable("pending_prompt", "METRO_OUTWARD_ENTRY")
+        }
+        showTicketOnWatch(isReturn = false)
+        launchQrActivity(mode = "ENTRY", isReturn = false)
+    }
+
+    fun onOutwardEntryScanned() {
+        scope.launch {
+            variableStore.setVariable("pending_prompt", "")
+            variableStore.setVariable("outward_entry_scanned", "true", "BOOLEAN")
+            Log.i(TAG, "Outward entry scan confirmed. Starting 3-minute transit timer...")
+            speaker.speak("First gate scan confirmed. Transit timer active. AutoMate will bring back your ticket in 3 minutes for your exit scan.")
+            sendNotification("Metro In Transit", "Azad Nagar exit scan in 3 minutes...")
+
+            delay(3 * 60_000L) // exactly 3 minutes
+            Log.i(TAG, "3-minute transit elapsed — displaying outward ticket for exit scan")
+            showOutwardExitScanPopup()
+        }
+    }
+
+    fun showOutwardExitScanPopup() {
+        scope.launch {
+            variableStore.setVariable("pending_prompt", "METRO_OUTWARD_EXIT")
+        }
+        showTicketOnWatch(isReturn = false)
+        launchQrActivity(mode = "EXIT", isReturn = false)
+        speaker.speak("Here is your outward metro ticket for the exit gate scan.")
+    }
+
+    fun onOutwardExitScanned() {
+        scope.launch {
+            variableStore.setVariable("pending_prompt", "")
+            variableStore.setVariable("outward_ticket_used", "true", "BOOLEAN")
+            val f = File(context.filesDir, "metro_outward_qr.png")
+            if (f.exists()) f.delete()
+            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            manager.cancel(9901)
+            sendNotification("Outward Journey Complete", "Ticket disposed for today.")
+            speaker.speak("Outward metro journey complete. Ticket marked used for today.")
+        }
+    }
+
+    fun showReturnTicketFullPopup() {
+        scope.launch {
+            variableStore.setVariable("pending_prompt", "METRO_RETURN")
+        }
+        showTicketOnWatch(isReturn = true)
+        launchQrActivity(mode = "RETURN", isReturn = true)
+        speaker.speak("Return metro ticket ready for your journey back.")
+    }
+
+    fun onReturnScanned() {
+        scope.launch {
+            variableStore.setVariable("pending_prompt", "")
+            variableStore.setVariable("return_ticket_used", "true", "BOOLEAN")
+            val f = File(context.filesDir, "metro_return_qr.png")
+            if (f.exists()) f.delete()
+            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            manager.cancel(9902)
+            sendNotification("Return Journey Complete", "Return ticket marked used.")
+            speaker.speak("Return metro journey complete. Ticket marked used for today.")
+        }
+    }
+
+    private fun launchQrActivity(mode: String, isReturn: Boolean) {
+        try {
+            val intent = Intent(context, com.automate.ui.metro.MetroQrActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                putExtra(com.automate.ui.metro.MetroQrActivity.EXTRA_MODE, mode)
+                putExtra(com.automate.ui.metro.MetroQrActivity.EXTRA_IS_RETURN, isReturn)
+            }
+            context.startActivity(intent)
+            Log.i(TAG, "Launched MetroQrActivity (mode=$mode, isReturn=$isReturn)")
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not launch MetroQrActivity directly: ${e.message}")
+        }
     }
 
     private fun checkNearStation(): Boolean {

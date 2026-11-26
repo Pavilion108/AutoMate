@@ -2,6 +2,8 @@ package com.automate.ui.dashboard
 
 import android.content.Intent
 import android.provider.Settings
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
@@ -17,10 +19,15 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.automate.ui.theme.StatusGreen
 import com.automate.ui.theme.StatusRed
@@ -421,6 +428,112 @@ fun DashboardScreen(
                     ) {
                         Text("Stay Home", maxLines = 1)
                     }
+                }
+            }
+        )
+    }
+
+    // In-App Pop-Up Dialog for Metro QR Ticket Display
+    if (uiState.pendingPrompt.startsWith("METRO_")) {
+        val mode = when (uiState.pendingPrompt) {
+            "METRO_OUTWARD_EXIT" -> "EXIT"
+            "METRO_RETURN" -> "RETURN"
+            else -> "ENTRY"
+        }
+        val qrTitle = when (mode) {
+            "EXIT" -> "🚇 Azad Nagar Exit Scan"
+            "RETURN" -> "🚇 Return Journey (Azad Nagar → Andheri)"
+            else -> "🚇 Outward Journey (Andheri → Azad Nagar)"
+        }
+        val qrSubtitle = when (mode) {
+            "EXIT" -> "3-minute transit completed. Scan at the destination exit turnstile."
+            "RETURN" -> "Movement detected after shift completion. Scan at Azad Nagar entry turnstile."
+            else -> "Scan this QR code at Andheri station entry turnstile."
+        }
+
+        AlertDialog(
+            onDismissRequest = { viewModel.dismissMetroQr() },
+            icon = { Icon(Icons.Default.ConfirmationNumber, contentDescription = null) },
+            title = {
+                Text(
+                    text = qrTitle,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center
+                )
+            },
+            text = {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = qrSubtitle,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+
+                    Box(
+                        modifier = Modifier
+                            .size(240.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color.White)
+                            .padding(12.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (uiState.qrBitmap != null) {
+                            Image(
+                                bitmap = uiState.qrBitmap!!.asImageBitmap(),
+                                contentDescription = "Metro QR Code",
+                                modifier = Modifier.fillMaxSize(),
+                                contentScale = ContentScale.Fit
+                            )
+                        } else {
+                            Text(
+                                text = "Loading ticket QR...",
+                                color = Color.Black,
+                                fontSize = 14.sp
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                when (mode) {
+                    "EXIT" -> {
+                        Button(
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = { viewModel.onMetroExitScanned() }
+                        ) {
+                            Text("🏁 Exit Scanned (Journey Complete)")
+                        }
+                    }
+                    "RETURN" -> {
+                        Button(
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = { viewModel.onMetroReturnScanned() }
+                        ) {
+                            Text("✅ Return Scanned")
+                        }
+                    }
+                    else -> {
+                        Button(
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = { viewModel.onMetroEntryScanned() }
+                        ) {
+                            Text("✅ I Have Scanned at Entry")
+                        }
+                    }
+                }
+            },
+            dismissButton = {
+                OutlinedButton(
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = { viewModel.dismissMetroQr() }
+                ) {
+                    Text("Dismiss (Keep on Watch / Notification)")
                 }
             }
         )

@@ -835,19 +835,26 @@ class TaskRunner @Inject constructor(
             "AutoMate::DirectTimeInWakeLock"
         ).apply {
             setReferenceCounted(false)
-            acquire(60_000L) // 60s max to survive screen-off / Doze
+            acquire(180_000L) // 3 min to survive screen-off / Doze
         }
         try {
-            val location = triggerManagerProvider.get().getLastKnownLocation()
-            val coords = location ?: Pair(19.1329708, 72.9183115)
-            Log.i(TAG, "Attempting Direct REST Time-In punch at ${coords.first}, ${coords.second}")
-            val punchResult = beehiveMobileClient.punchTimeIn(coords.first, coords.second)
-            if (punchResult is com.automate.network.BeehiveMobileClient.PunchResult.Success) {
-                recordSuccessfulTimeIn("Direct Headless API")
-            } else if (punchResult is com.automate.network.BeehiveMobileClient.PunchResult.Failure) {
-                Log.e(TAG, "Direct REST Time-In punch failed (${punchResult.error})")
-                showStatusNotification("Time-In Error", "Direct punch failed: ${punchResult.error}")
-                speaker.speak("Time in failed: ${punchResult.error}")
+            var attempt = 1
+            while (kotlinx.coroutines.currentCoroutineContext().isActive && !variableStore.isTimedInToday()) {
+                val location = triggerManagerProvider.get().getLastKnownLocation()
+                val coords = location ?: Pair(19.1329708, 72.9183115)
+                Log.i(TAG, "Attempting Direct REST Time-In punch (attempt #$attempt) at ${coords.first}, ${coords.second}")
+                showStatusNotification("Time-In Attempting", "Attempt #$attempt: recording time-in...", locked = false)
+
+                val punchResult = beehiveMobileClient.punchTimeIn(coords.first, coords.second)
+                if (punchResult is com.automate.network.BeehiveMobileClient.PunchResult.Success) {
+                    recordSuccessfulTimeIn("Direct Headless API")
+                    break
+                } else if (punchResult is com.automate.network.BeehiveMobileClient.PunchResult.Failure) {
+                    Log.e(TAG, "Direct REST Time-In punch attempt #$attempt failed (${punchResult.error}). Retrying in 20s while inside radius...")
+                    showStatusNotification("Time-In Retrying", "Attempt #$attempt failed: ${punchResult.error}. Retrying shortly...", locked = false)
+                    attempt++
+                    delay(20_000L)
+                }
             }
         } finally {
             try {
@@ -892,7 +899,8 @@ class TaskRunner @Inject constructor(
         val leaveClock = leaveCheckClockTime()
         showStatusNotification(
             "Time-In Recorded",
-            "Evaluated Time-Out at $leaveClock."
+            "Evaluated Time-Out at $leaveClock. AutoMate active.",
+            locked = true
         )
         // Clean direct confirmation — NO regularization warnings after time-in!
         speaker.speak("Time in recorded successfully. Evaluated time out is at $leaveClock. Have a productive day!")
@@ -1137,10 +1145,18 @@ class TaskRunner @Inject constructor(
             if (watchLocation) {
                 Log.i(TAG, "User answered 'Yes, I am leaving' — enabling exit watch")
                 variableStore.setExitWatch(true)
+                variableStore.setVariable("timeout_response_epoch_ms", System.currentTimeMillis().toString(), "LONG")
+                val loc = triggerManagerProvider.get().getLastKnownLocation()
+                if (loc != null) {
+                    variableStore.setVariable("timeout_response_lat", loc.first.toString(), "STRING")
+                    variableStore.setVariable("timeout_response_lng", loc.second.toString(), "STRING")
+                }
+                variableStore.setVariable("return_qr_movement_shown", "false", "BOOLEAN")
+
                 KeepAliveService.start(context)
                 triggerManagerProvider.get().enableGeofences()
                 triggerManagerProvider.get().startLocationTracking()
-                showStatusNotification("Watching Location", "Will record time-out when you exit the office geofence")
+                showStatusNotification("Watching Location", "Exit watch active. Will record time-out when you exit the office.", locked = true)
                 speaker.speak("Exit watch started. I will record your time-out when you exit the office.")
 
                 // Trigger Return Ticket on Watch if ready
@@ -1151,7 +1167,7 @@ class TaskRunner @Inject constructor(
             } else {
                 Log.i(TAG, "User answered 'No, still working' — exit watch NOT armed")
                 variableStore.setExitWatch(false)
-                showStatusNotification("Still Working", "Exit watch disarmed. Shift continues.")
+                showStatusNotification("Still Working", "Exit watch disarmed. Shift continues.", locked = true)
                 speaker.speak("Continuing work. Exit watch is not armed.")
             }
         }
@@ -1160,12 +1176,15 @@ class TaskRunner @Inject constructor(
     // === Headless Direct REST Time-Out Flow ===
 
     suspend fun performTimeOut(force: Boolean = false) {
-        timeOutJob?.cancel()
+        if (timeOutJob?.isActive == true) {
+            Log.i(TAG, "performTimeOut already running — ignoring duplicate trigger")
+            return
+        }
         timeOutJob = scope.launch {
             val isExitWatch = variableStore.isExitWatch()
 
             if (!force && !isExitWatch) {
-                Log.w(TAG, "performTimeOut blocked: Exit watch is not active (user did not respond to 'Yes, watch me' prompt)")
+                Log.w(TAG, "performTimeOut blocked: Exit watch is not active (user did not respond to 'Yes' prompt)")
                 return@launch
             }
 
@@ -1175,31 +1194,38 @@ class TaskRunner @Inject constructor(
                 "AutoMate::DirectTimeOutWakeLock"
             ).apply {
                 setReferenceCounted(false)
-                acquire(60_000L)
+                acquire(180_000L)
             }
             try {
-                Log.i(TAG, "Performing time-out via Direct Headless API (force=$force, exitWatch=$isExitWatch)")
-                variableStore.setExitWatch(false)
+                var attempt = 1
+                var success = false
+                while (kotlinx.coroutines.currentCoroutineContext().isActive && !success) {
+                    val location = triggerManagerProvider.get().getLastKnownLocation()
+                    val coords = location ?: Pair(19.1329708, 72.9183115)
+                    Log.i(TAG, "Attempting HEADLESS Time-Out punch (attempt #$attempt) at ${coords.first}, ${coords.second}")
+                    showStatusNotification("Time-Out Attempting", "Attempt #$attempt: recording time-out...", locked = false)
 
-                val location = triggerManagerProvider.get().getLastKnownLocation()
-                val coords = location ?: Pair(19.1329708, 72.9183115)
-                Log.i(TAG, "Attempting HEADLESS Time-Out punch at ${coords.first}, ${coords.second}")
-                val punchResult = beehiveMobileClient.punchTimeOut(coords.first, coords.second)
-                if (punchResult is com.automate.network.BeehiveMobileClient.PunchResult.Success) {
-                    Log.i(TAG, "Headless Time-Out punch succeeded!")
-                    disarmForToday("time-out recorded")
-                    runCatching {
-                        val tasks = taskRepositoryProvider.get().getAllTasks().firstOrNull()
-                        tasks?.find { it.name.contains("Time-Out", ignoreCase = true) }?.let { t ->
-                            taskRepositoryProvider.get().updateLastRun(t.id, "SUCCESS")
+                    val punchResult = beehiveMobileClient.punchTimeOut(coords.first, coords.second)
+                    if (punchResult is com.automate.network.BeehiveMobileClient.PunchResult.Success) {
+                        Log.i(TAG, "Headless Time-Out punch succeeded on attempt #$attempt!")
+                        variableStore.setExitWatch(false)
+                        disarmForToday("time-out recorded")
+                        runCatching {
+                            val tasks = taskRepositoryProvider.get().getAllTasks().firstOrNull()
+                            tasks?.find { it.name.contains("Time-Out", ignoreCase = true) }?.let { t ->
+                                taskRepositoryProvider.get().updateLastRun(t.id, "SUCCESS")
+                            }
                         }
+                        showStatusNotification("Time-Out Recorded", "Have a good evening! AutoMate is off for today.", locked = false)
+                        speaker.speak("Time out recorded successfully. Have a good evening!")
+                        success = true
+                        break
+                    } else if (punchResult is com.automate.network.BeehiveMobileClient.PunchResult.Failure) {
+                        Log.e(TAG, "Headless Time-Out attempt #$attempt failed: ${punchResult.error}. Retrying in 20s...")
+                        showStatusNotification("Time-Out Retrying", "Attempt #$attempt failed: ${punchResult.error}. Retrying shortly...", locked = false)
+                        attempt++
+                        delay(20_000L)
                     }
-                    showStatusNotification("Time-Out Recorded", "Have a good evening! AutoMate is off for today.")
-                    speaker.speak("Time out recorded successfully. Have a good evening!")
-                } else if (punchResult is com.automate.network.BeehiveMobileClient.PunchResult.Failure) {
-                    Log.e(TAG, "Headless Time-Out punch failed: ${punchResult.error}")
-                    showStatusNotification("Time-Out Failed", "Direct punch error: ${punchResult.error}")
-                    speaker.speak("Time out failed: ${punchResult.error}")
                 }
             } finally {
                 try {
@@ -1241,7 +1267,7 @@ class TaskRunner @Inject constructor(
         (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(id)
     }
 
-    fun showStatusNotification(title: String, text: String) {
+    fun showStatusNotification(title: String, text: String, locked: Boolean = false) {
         val intent = Intent(context, MainActivity::class.java)
         val pendingIntent = PendingIntent.getActivity(
             context, 0, intent,
@@ -1252,10 +1278,11 @@ class TaskRunner @Inject constructor(
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .setContentTitle(title)
             .setContentText(text)
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setOnlyAlertOnce(true)
             .setContentIntent(pendingIntent)
-            .setAutoCancel(true)
+            .setOngoing(locked)
+            .setAutoCancel(!locked)
             .build()
 
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager

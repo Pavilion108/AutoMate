@@ -110,6 +110,16 @@
             android:taskAffinity=""
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
+        <!-- Metro Ticket QR Display over Lockscreen -->
+        <activity
+            android:name=".ui.metro.MetroQrActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:taskAffinity="com.automate.metroqr"
+            android:theme="@style/Theme.AutoMate" />
+
         <!-- Geofence Broadcast Receiver -->
         <receiver
             android:name=".geofence.GeofenceBroadcastReceiver"
