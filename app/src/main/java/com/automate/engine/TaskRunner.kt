@@ -2021,10 +2021,6 @@ class TaskRunner @Inject constructor(
             Log.w(TAG, "Could not re-arm time-out prompts after Beehive sync: ${e.message}")
         }
         Log.i(TAG, "Synced Beehive InTime '${status.inTime}' -> time_in_epoch_ms=$epoch")
-        showStatusNotification(
-            "Time-In Synced",
-            "Beehive In Time ${status.inTime} adopted. Time-Out recalculated."
-        )
         return epoch
     }
 
