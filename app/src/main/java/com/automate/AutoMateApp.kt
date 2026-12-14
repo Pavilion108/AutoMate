@@ -30,6 +30,7 @@ class AutoMateApp : Application() {
         requestBatteryOptimization()
         restoreLocationAutomation()
         syncPipelinePrefs()
+        purgeStaleMetroTickets()
         com.automate.engine.MorningPromptScheduler.scheduleNext(this)
     }
 
@@ -98,6 +99,19 @@ class AutoMateApp : Application() {
         fun taskRunner(): TaskRunner
         fun triggerManager(): TriggerManager
         fun variableStore(): VariableStore
+        fun metroTicketFlow(): com.automate.profiles.metro.MetroTicketFlow
+        fun briefingSpeaker(): com.automate.voice.BriefingSpeaker
+    }
+
+    private fun purgeStaleMetroTickets() {
+        try {
+            val entryPoint = EntryPointAccessors.fromApplication(
+                applicationContext, AutomationEntryPoint::class.java
+            )
+            entryPoint.metroTicketFlow().purgeStaleTickets()
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not purge stale metro tickets", e)
+        }
     }
 
     private fun requestBatteryOptimization() {
@@ -175,8 +189,28 @@ class AutoMateApp : Application() {
             setShowBadge(true)
         }
 
+        val regularization = NotificationChannel(
+            CHANNEL_REGULARIZATION,
+            "Attendance Regularization",
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = "Prompts to review and apply attendance regularization"
+            enableVibration(true)
+            setShowBadge(true)
+        }
+
+        val jobVerification = NotificationChannel(
+            CHANNEL_JOB_VERIFICATION,
+            "Job Verification & OTP",
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = "Alerts when the job application engine needs OTP, CAPTCHA, or verification"
+            enableVibration(true)
+            setShowBadge(true)
+        }
+
         manager.createNotificationChannels(
-            listOf(morningPrompt, taskStatus, locationAlert, keepAlive, metroTicket)
+            listOf(morningPrompt, taskStatus, locationAlert, keepAlive, metroTicket, regularization, jobVerification)
         )
     }
 
@@ -185,7 +219,9 @@ class AutoMateApp : Application() {
         const val CHANNEL_MORNING_PROMPT = "morning_prompt"
         const val CHANNEL_TASK_STATUS = "task_status"
         const val CHANNEL_LOCATION_ALERT = "location_alert"
+        const val CHANNEL_JOB_VERIFICATION = "job_verification"
         const val CHANNEL_KEEP_ALIVE = "keep_alive"
         const val CHANNEL_METRO_TICKET = "metro_ticket"
+        const val CHANNEL_REGULARIZATION = "attendance_regularization"
     }
 }

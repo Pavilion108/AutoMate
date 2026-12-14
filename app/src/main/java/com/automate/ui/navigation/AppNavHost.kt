@@ -14,6 +14,7 @@ import com.automate.ui.accounts.AccountsScreen
 import com.automate.ui.settings.SettingsScreen
 import com.automate.ui.setup.SetupWizardScreen
 import com.automate.ui.metro.MetroTicketSettingsScreen
+import com.automate.ui.regularization.RegularizationScreen
 
 sealed class Screen(val route: String) {
     data object Dashboard : Screen("dashboard")
@@ -29,6 +30,7 @@ sealed class Screen(val route: String) {
     data object Settings : Screen("settings")
     data object Setup : Screen("setup")
     data object MetroTicket : Screen("metro_ticket")
+    data object Regularization : Screen("regularization")
 }
 
 @Composable
@@ -56,6 +58,9 @@ fun AppNavHost(navController: NavHostController) {
                 },
                 onNavigateToVoice = {
                     navController.navigate(Screen.Voice.createRoute())
+                },
+                onNavigateToRegularization = {
+                    navController.navigate(Screen.Regularization.route)
                 }
             )
         }
@@ -125,6 +130,12 @@ fun AppNavHost(navController: NavHostController) {
                 onNavigateToBooking = {
                     navController.popBackStack()
                 }
+            )
+        }
+
+        composable(Screen.Regularization.route) {
+            RegularizationScreen(
+                onNavigateBack = { navController.popBackStack() }
             )
         }
     }

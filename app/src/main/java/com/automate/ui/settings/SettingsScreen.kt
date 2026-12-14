@@ -38,6 +38,7 @@ fun SettingsScreen(
     var showGithubTokenDialog by remember { mutableStateOf(false) }
     var showTracePathDialog by remember { mutableStateOf(false) }
     var showScreenLockPinDialog by remember { mutableStateOf(false) }
+    var showBeehiveLoginDialog by remember { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
@@ -106,6 +107,31 @@ fun SettingsScreen(
                 },
                 leadingContent = { Icon(Icons.Default.Bolt, null) }
             )
+
+            HorizontalDivider()
+
+            Text(
+                "Beehive Account",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(16.dp)
+            )
+
+            ListItem(
+                headlineContent = { Text("Employee Login") },
+                supportingContent = {
+                    val user = uiState.beehiveUser
+                    Text(
+                        if (user.isBlank()) "Not set — timesheets and punches use the default account"
+                        else "$user (password saved)"
+                    )
+                },
+                leadingContent = { Icon(Icons.Default.Person, null) }
+            )
+            TextButton(
+                onClick = { showBeehiveLoginDialog = true },
+                modifier = Modifier.padding(start = 72.dp)
+            ) { Text(if (uiState.beehiveUser.isBlank()) "Set Login" else "Change Login") }
 
             HorizontalDivider()
 
@@ -237,6 +263,18 @@ fun SettingsScreen(
         }
     }
 
+    if (showBeehiveLoginDialog) {
+        BeehiveLoginDialog(
+            initialUser = uiState.beehiveUser,
+            initialPassword = uiState.beehivePassword,
+            onConfirm = { user, password ->
+                viewModel.setBeehiveCredentials(user, password)
+                showBeehiveLoginDialog = false
+            },
+            onDismiss = { showBeehiveLoginDialog = false }
+        )
+    }
+
     if (showGithubTokenDialog) {
         TextInputDialog(
             title = "GitHub Token",
@@ -334,6 +372,62 @@ fun SettingsScreen(
             onDismiss = { showMetroPromptDelayDialog = false }
         )
     }
+}
+
+@Composable
+fun BeehiveLoginDialog(
+    initialUser: String,
+    initialPassword: String,
+    onConfirm: (String, String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var user by remember { mutableStateOf(initialUser) }
+    var password by remember { mutableStateOf(initialPassword) }
+    var reveal by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Beehive Login") },
+        text = {
+            Column {
+                Text(
+                    "Employee ID and password used to sign in to the Beehive portal. Stored only on this phone.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = user,
+                    onValueChange = { user = it },
+                    singleLine = true,
+                    label = { Text("Employee ID (e.g. E0099)") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it },
+                    singleLine = true,
+                    label = { Text("Password") },
+                    visualTransformation = if (reveal) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        TextButton(onClick = { reveal = !reveal }) {
+                            Text(if (reveal) "Hide" else "Show")
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onConfirm(user, password) },
+                enabled = user.isNotBlank() && password.isNotBlank()
+            ) { Text("Save") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
 }
 
 @Composable

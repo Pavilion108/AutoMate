@@ -49,6 +49,7 @@ class KeepAliveService : Service() {
     private var fusedIntervalMs = DEFAULT_INTERVAL_MS
     private var isLocationTracking = false
     private var tickerJob: Job? = null
+    private var jobPollJob: Job? = null
 
     override fun onCreate() {
         running = true
@@ -64,6 +65,16 @@ class KeepAliveService : Service() {
             while (isActive) {
                 delay(60_000L)
                 refreshForegroundNotification()
+            }
+        }
+
+        // Poll cloud/remote job application engine every 20s for OTP/CAPTCHA verification alerts
+        jobPollJob = scope.launch(Dispatchers.IO) {
+            while (isActive) {
+                try {
+                    JobApplyBridge.pollAndNotify(applicationContext)
+                } catch (_: Exception) {}
+                delay(20_000L)
             }
         }
     }

@@ -10,6 +10,7 @@ import com.automate.AutoMateApp
 import com.automate.engine.MorningPromptScheduler
 import com.automate.engine.VariableStore
 import com.automate.geofence.GeofenceBroadcastReceiver
+import com.automate.network.BeehiveMobileClient
 import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -31,13 +32,16 @@ data class SettingsUiState(
     val githubToken: String = "",
     val traceFilePath: String = "/sdcard/Download/trace.csv",
     val screenLockPin: String = "",
-    val beehivePunchMode: String = "HEADLESS"
+    val beehivePunchMode: String = "HEADLESS",
+    val beehiveUser: String = "",
+    val beehivePassword: String = ""
 )
 
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
-    private val variableStore: VariableStore
+    private val variableStore: VariableStore,
+    private val beehiveMobileClient: BeehiveMobileClient
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(SettingsUiState())
@@ -62,6 +66,8 @@ class SettingsViewModel @Inject constructor(
                 ?: "/sdcard/Download/trace.csv"
             val screenLockPin = prefs.getString("screen_lock_pin", "") ?: ""
             val beehivePunchMode = prefs.getString("beehive_punch_mode", "HEADLESS") ?: "HEADLESS"
+            val beehiveUser = prefs.getString("beehive_user", "") ?: ""
+            val beehivePassword = prefs.getString("beehive_password", "") ?: ""
 
             _uiState.value = SettingsUiState(
                 workHours = workHours,
@@ -74,7 +80,9 @@ class SettingsViewModel @Inject constructor(
                 githubToken = githubToken,
                 traceFilePath = traceFilePath,
                 screenLockPin = screenLockPin,
-                beehivePunchMode = beehivePunchMode
+                beehivePunchMode = beehivePunchMode,
+                beehiveUser = beehiveUser,
+                beehivePassword = beehivePassword
             )
 
             // Sync work hours to VariableStore
@@ -86,6 +94,9 @@ class SettingsViewModel @Inject constructor(
             variableStore.setScreenLockPin(screenLockPin)
             // Sync punch mode
             variableStore.setBeehivePunchMode(beehivePunchMode)
+            // Sync Beehive login so the fill pipeline and headless punch use it
+            variableStore.setBeehiveUser(beehiveUser)
+            variableStore.setBeehivePassword(beehivePassword)
 
             if (morningPrompt) {
                 MorningPromptScheduler.schedule(context, morningHour, morningMinute)
@@ -190,6 +201,25 @@ class SettingsViewModel @Inject constructor(
             val prefs = context.getSharedPreferences("automate_prefs", Context.MODE_PRIVATE)
             prefs.edit().putString("beehive_punch_mode", mode.trim()).apply()
             variableStore.setBeehivePunchMode(mode.trim())
+        }
+    }
+
+    fun setBeehiveCredentials(user: String, password: String) {
+        viewModelScope.launch {
+            val u = user.trim()
+            _uiState.value = _uiState.value.copy(beehiveUser = u, beehivePassword = password)
+            val prefs = context.getSharedPreferences("automate_prefs", Context.MODE_PRIVATE)
+            prefs.edit()
+                .putString("beehive_user", u)
+                .putString("beehive_password", password)
+                .apply()
+            variableStore.setBeehiveUser(u)
+            variableStore.setBeehivePassword(password)
+            // Resolve and cache the numeric user id used by the Mobile API.
+            if (u.isNotBlank()) {
+                val id = beehiveMobileClient.validateUserName(u)
+                android.util.Log.i("SettingsViewModel", "Beehive '$u' -> userid=$id")
+            }
         }
     }
 

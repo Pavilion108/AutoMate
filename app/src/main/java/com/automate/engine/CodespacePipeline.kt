@@ -2,7 +2,11 @@ package com.automate.engine
 
 import android.content.Context
 import android.util.Log
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.io.BufferedOutputStream
 import java.io.File
@@ -30,10 +34,13 @@ import java.util.UUID
  */
 object CodespacePipeline {
     private const val TAG = "CodespacePipeline"
-    private const val DEFAULT_CODESPACE = "beehive-live-q7jw5pgr5w7rf67g5"
+    private const val DEFAULT_CODESPACE = "vigilant-space-couscous-4j5xpw945jvrf7rj7"
     private const val DEFAULT_BASE_URL = "https://beehive-relay.ignite-bca.workers.dev"
     private const val DEFAULT_KEY = "3c46a561713fe3a7a5b3fb664431788e"
     private const val DEFAULT_TRACE = "/sdcard/Download/trace.csv"
+
+    // Fire-and-forget work (e.g. waking the metro codespace) that must not block the UI.
+    private val bgScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /** Outcome of a pipeline run: ok flag + per-day report lines for the review dialog. */
     data class Result(
@@ -95,6 +102,15 @@ object CodespacePipeline {
         notify("Fill Timesheet", "Uploading ${file.name} (${file.length() / 1024} KB)...")
         val fields = mutableListOf("go=$go")
         if (dry) fields.add("dry=1")
+        // Per-user Beehive login so a shared worker fills this employee's timesheet.
+        val bhUser = store.getVariable("beehive_user")?.trim().orEmpty()
+        val bhPass = store.getVariable("beehive_password").orEmpty()
+        val bhEid = store.getVariable("beehive_user_id")?.trim().orEmpty()
+        if (bhUser.isNotBlank() && bhPass.isNotBlank()) {
+            fields.add("username=$bhUser")
+            fields.add("password=$bhPass")
+            if (bhEid.isNotBlank()) fields.add("employee_id=$bhEid")
+        }
         var upload = multipartUpload("$base/upload?key=$key", file, fields, 180_000)
         if (upload == null && token.isNotBlank()) {
             notify("Fill Timesheet", "Upload failed - waking codespace and retrying...")
@@ -203,7 +219,17 @@ object CodespacePipeline {
         }
 
         notify("Submit Timesheets", "Triggering submit...")
-        if (!postEmpty("$base/submit?key=$key", emptyMap())) {
+        val bhUser = store.getVariable("beehive_user")?.trim().orEmpty()
+        val bhPass = store.getVariable("beehive_password").orEmpty()
+        val bhEid = store.getVariable("beehive_user_id")?.trim().orEmpty()
+        val submitBody = JSONObject().apply {
+            if (bhUser.isNotBlank() && bhPass.isNotBlank()) {
+                put("username", bhUser)
+                put("password", bhPass)
+                if (bhEid.isNotBlank()) put("employee_id", bhEid)
+            }
+        }.toString()
+        if (!postJson("$base/submit?key=$key", submitBody)) {
             notify("Submit Timesheets", "Submit trigger failed.")
             return false
         }
@@ -345,10 +371,38 @@ object CodespacePipeline {
                 conn.outputStream.use { it.write(payload.toString().toByteArray()) }
                 val code = conn.responseCode
                 Log.i(TAG, "Desktop Metro booking ($tripType) response code: $code")
+                // The request is safely queued in KV. Wake the codespace in the
+                // background so its daemon can consume it; never block the caller.
+                if (code in 200..299 && token.isNotBlank()) {
+                    bgScope.launch {
+                        ensureAvailable(cs, token) { Log.i(TAG, "metro: $it") }
+                    }
+                }
                 code in 200..299
             } catch (e: Exception) {
                 Log.w(TAG, "Desktop Metro booking call failed: ${e.message}")
                 false
+            }
+        }
+    }
+
+    suspend fun fetchMetroStatus(store: VariableStore): JSONObject? {
+        val cs = store.getVariable("codespace_name")?.ifBlank { null } ?: DEFAULT_CODESPACE
+        val token = store.getVariable("github_token") ?: ""
+        val key = store.getVariable("upload_key")?.ifBlank { null } ?: DEFAULT_KEY
+        val base = resolveBaseUrl(cs, token, store)
+        return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            try {
+                val conn = URL("$base/metro/status?key=$key").openConnection() as HttpURLConnection
+                conn.requestMethod = "GET"
+                conn.connectTimeout = 8000
+                conn.readTimeout = 8000
+                if (conn.responseCode == 200) {
+                    JSONObject(conn.inputStream.use { it.readBytes().toString(Charsets.UTF_8) })
+                } else null
+            } catch (e: Exception) {
+                Log.d(TAG, "Metro status fetch skipped: ${e.message}")
+                null
             }
         }
     }
@@ -495,6 +549,26 @@ object CodespacePipeline {
         } catch (e: Exception) {
             Log.w(TAG, "GET failed: $url (${e.message})")
             null
+        }
+    }
+
+    private fun postJson(url: String, body: String): Boolean {
+        return try {
+            val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 15_000
+                readTimeout = 30_000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json")
+            }
+            conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            val code = conn.responseCode
+            Log.i(TAG, "POST $url -> $code")
+            conn.disconnect()
+            code in 200..399 || code == 409
+        } catch (e: Exception) {
+            Log.w(TAG, "POST failed: $url (${e.message})")
+            false
         }
     }
 

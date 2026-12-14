@@ -45,6 +45,7 @@
     <application
         android:name=".AutoMateApp"
         android:allowBackup="true"
+        android:usesCleartextTraffic="true"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"
@@ -67,6 +68,11 @@
             <intent-filter>
                 <action android:name="com.automate.OPEN_VOICE" />
                 <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
             </intent-filter>
             <meta-data
                 android:name="android.app.shortcuts"
@@ -156,6 +162,14 @@
             android:name=".engine.KeepAliveService"
             android:exported="false"
             android:foregroundServiceType="specialUse|location" />
+
+        <!-- Short foreground service that speaks the morning briefing. A plain alarm
+             broadcast is frozen after ~10s, which muted a cold start. -->
+        <service
+            android:name=".engine.MorningPromptService"
+            android:exported="false"
+            android:foregroundServiceType="shortService"
+            tools:targetApi="34" />
 
         <!-- Boot Receiver - re-register geofences after reboot -->
         <receiver

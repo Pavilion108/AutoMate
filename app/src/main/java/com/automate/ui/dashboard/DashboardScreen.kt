@@ -2,6 +2,7 @@ package com.automate.ui.dashboard
 
 import android.content.Intent
 import android.provider.Settings
+import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -29,9 +30,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.automate.engine.JobApplyBridge
 import com.automate.ui.theme.StatusGreen
 import com.automate.ui.theme.StatusRed
 import com.automate.ui.theme.StatusYellow
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -42,6 +45,7 @@ fun DashboardScreen(
     onNavigateToSettings: () -> Unit,
     onNavigateToMetroTicket: () -> Unit,
     onNavigateToVoice: () -> Unit,
+    onNavigateToRegularization: () -> Unit,
     viewModel: DashboardViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsState()
@@ -79,6 +83,172 @@ fun DashboardScreen(
                     isClockedIn = uiState.isClockedIn,
                     attendanceStatusText = uiState.attendanceStatusText
                 )
+            }
+
+            // Job Apply Engine Card (Lead sharing & verification status)
+            item {
+                val jobStatus by JobApplyBridge.status.collectAsState()
+                val jobScope = rememberCoroutineScope()
+                var showAddLeadDialog by remember { mutableStateOf(false) }
+                var showServerDialog by remember { mutableStateOf(false) }
+
+                LaunchedEffect(Unit) {
+                    JobApplyBridge.pollAndNotify(context)
+                }
+
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (jobStatus.needsHuman)
+                            MaterialTheme.colorScheme.errorContainer
+                        else
+                            MaterialTheme.colorScheme.surfaceVariant
+                    )
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Job Apply Engine",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = if (jobStatus.needsHuman) "VERIFY NEEDED"
+                                else if (jobStatus.connected) "ONLINE (${jobStatus.totalApplied})"
+                                else "OFFLINE",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (jobStatus.needsHuman) StatusRed
+                                else if (jobStatus.connected) StatusGreen
+                                else StatusYellow,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Text(
+                            text = if (jobStatus.needsHuman) jobStatus.humanPrompt
+                            else "${jobStatus.statusText} • Queued Leads: ${jobStatus.queuedLeads}",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(
+                                onClick = { showAddLeadDialog = true },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Add Lead")
+                            }
+                            Button(
+                                onClick = {
+                                    jobScope.launch {
+                                        if (jobStatus.isEngineRunning) {
+                                            JobApplyBridge.stopEngine(context)
+                                        } else {
+                                            JobApplyBridge.startEngine(context)
+                                        }
+                                    }
+                                }
+                            ) {
+                                Text(if (jobStatus.isEngineRunning) "Stop" else "Start")
+                            }
+                            if (jobStatus.needsHuman) {
+                                OutlinedButton(
+                                    onClick = { JobApplyBridge.requestOpenVerificationDialog() }
+                                ) {
+                                    Text("Verify")
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = { showServerDialog = true }
+                            ) {
+                                Text("Server")
+                            }
+                            OutlinedButton(
+                                onClick = { jobScope.launch { JobApplyBridge.pollAndNotify(context) } }
+                            ) {
+                                Text("Sync")
+                            }
+                        }
+                    }
+                }
+
+                if (showAddLeadDialog) {
+                    var leadUrl by remember { mutableStateOf("") }
+                    var leadRole by remember { mutableStateOf("") }
+                    AlertDialog(
+                        onDismissRequest = { showAddLeadDialog = false },
+                        title = { Text("Send Job Lead to Engine") },
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedTextField(
+                                    value = leadUrl,
+                                    onValueChange = { leadUrl = it },
+                                    label = { Text("Job URL (https://...)") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                OutlinedTextField(
+                                    value = leadRole,
+                                    onValueChange = { leadRole = it },
+                                    label = { Text("Role Hint (optional)") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        },
+                        confirmButton = {
+                            Button(onClick = {
+                                if (leadUrl.isNotBlank()) {
+                                    jobScope.launch {
+                                        val (ok, msg) = JobApplyBridge.submitLead(context, leadUrl, leadRole)
+                                        Toast.makeText(context, if (ok) "Lead queued ($msg)" else "Failed: $msg", Toast.LENGTH_SHORT).show()
+                                        if (ok) {
+                                            showAddLeadDialog = false
+                                            JobApplyBridge.pollAndNotify(context)
+                                        }
+                                    }
+                                }
+                            }) { Text("Queue & Apply") }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { showAddLeadDialog = false }) { Text("Cancel") }
+                        }
+                    )
+                }
+
+                if (showServerDialog) {
+                    var srvUrl by remember { mutableStateOf(JobApplyBridge.getServerUrl(context)) }
+                    AlertDialog(
+                        onDismissRequest = { showServerDialog = false },
+                        title = { Text("Job Engine Server URL") },
+                        text = {
+                            OutlinedTextField(
+                                value = srvUrl,
+                                onValueChange = { srvUrl = it },
+                                label = { Text("Base URL (Tailscale or Cloud)") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        },
+                        confirmButton = {
+                            Button(onClick = {
+                                JobApplyBridge.setServerUrl(context, srvUrl)
+                                showServerDialog = false
+                                jobScope.launch { JobApplyBridge.pollAndNotify(context) }
+                            }) { Text("Save") }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { showServerDialog = false }) { Text("Cancel") }
+                        }
+                    )
+                }
             }
 
             // Quick Actions
@@ -155,6 +325,54 @@ fun DashboardScreen(
                                 "Ask anything: timesheets, metro booking, WFH, status",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Attendance regularization: review the 7-day window and apply.
+            item {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onNavigateToRegularization),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer
+                    )
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(16.dp)
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.Default.EventAvailable,
+                                    contentDescription = "Regularization",
+                                    tint = MaterialTheme.colorScheme.onSecondary,
+                                    modifier = Modifier.size(26.dp)
+                                )
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "Regularization (7-day window)",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                            Text(
+                                "Review absent / half days and apply before the window closes",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f)
                             )
                         }
                     }

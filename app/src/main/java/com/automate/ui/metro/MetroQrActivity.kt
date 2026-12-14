@@ -63,6 +63,11 @@ class MetroQrActivity : ComponentActivity() {
         val fileName = if (isReturn) "metro_return_qr.png" else "metro_outward_qr.png"
         val file = File(filesDir, fileName)
         val bitmap = if (file.exists()) BitmapFactory.decodeFile(file.absolutePath) else null
+        if (bitmap == null) {
+            android.util.Log.i("MetroQrActivity", "No real ticket QR for mode=$mode — closing instead of showing a dummy")
+            finish()
+            return
+        }
 
         setContent {
             MetroQrScreenContent(

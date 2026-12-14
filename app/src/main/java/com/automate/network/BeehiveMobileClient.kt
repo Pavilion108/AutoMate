@@ -54,6 +54,31 @@ class BeehiveMobileClient @Inject constructor(
         val shiftOutTime: String
     )
 
+    data class AttendanceDay(
+        val isError: Boolean,
+        val errorMsg: String,
+        val dailyAttendanceId: Int,
+        val fullDayStatus: String,
+        val inTime: String,
+        val outTime: String,
+        val shiftInTime: String,
+        val shiftOutTime: String,
+        val workingHours: String
+    )
+
+    data class FinalDayPreview(
+        val isError: Boolean,
+        val errorMsg: String,
+        val finalDayStatus: String,
+        val totalWorkingHours: String
+    )
+
+    data class ApplicationSaveResult(
+        val isError: Boolean,
+        val errorMsg: String,
+        val applicationId: Int
+    )
+
     sealed class PunchResult {
         data class Success(val message: String, val recordedTime: String) : PunchResult()
         data class Failure(val error: String) : PunchResult()
@@ -121,7 +146,9 @@ class BeehiveMobileClient @Inject constructor(
     /**
      * Validates employee username (e.g. "E0099") and returns numeric user ID (e.g. 176).
      */
-    suspend fun validateUserName(username: String = DEFAULT_USER_NAME): Int? = withContext(Dispatchers.IO) {
+    suspend fun validateUserName(username: String? = null): Int? = withContext(Dispatchers.IO) {
+        val resolvedName = username?.trim()?.ifBlank { null }
+            ?: variableStore.getBeehiveUser().ifBlank { DEFAULT_USER_NAME }
         val creds = getCredentials()
         val soap = """
             <soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:tem="http://tempuri.org/">
@@ -131,7 +158,7 @@ class BeehiveMobileClient @Inject constructor(
               </soapenv:Header>
               <soapenv:Body>
                 <tem:ValidateUserName>
-                  <tem:username>$username</tem:username>
+                  <tem:username>$resolvedName</tem:username>
                 </tem:ValidateUserName>
               </soapenv:Body>
             </soapenv:Envelope>
@@ -150,7 +177,7 @@ class BeehiveMobileClient @Inject constructor(
         val userId = Regex("<a:userid>([^<]*)</a:userid>").find(xml)?.groupValues?.get(1)?.toIntOrNull()
         if (userId != null) {
             variableStore.setVariable("beehive_user_id", userId.toString())
-            Log.i(TAG, "Validated user '$username' -> iduser=$userId")
+            Log.i(TAG, "Validated user '$resolvedName' -> iduser=$userId")
         }
         userId
     }
@@ -201,74 +228,192 @@ class BeehiveMobileClient @Inject constructor(
     }
 
     /**
-     * Queries the live monthly calendar and returns any absent or half-day attendance items
-     * falling within the 7-day regularization window.
+     * Returns absent / half-day items inside the 7-day regularization window.
+     * The range deliberately spans yesterday-minus-a-week so the window is correct
+     * even on the first days of a month. Leave, Half Day Leave, weekly off and
+     * holidays are excluded because they must never be converted into attendance.
      */
     suspend fun getCalendarRegularization(userId: Int? = null): List<RegularizationItem> = withContext(Dispatchers.IO) {
         val resolvedUserId = userId ?: getUserId()
         val creds = getCredentials()
 
-        val cal = java.util.Calendar.getInstance()
-        cal.set(java.util.Calendar.DAY_OF_MONTH, 1)
-        val sdf = java.text.SimpleDateFormat("dd/MM/yyyy", java.util.Locale.US)
-        val start = sdf.format(cal.time)
-        cal.set(java.util.Calendar.DAY_OF_MONTH, cal.getActualMaximum(java.util.Calendar.DAY_OF_MONTH))
-        val end = sdf.format(cal.time)
+        val today = java.time.LocalDate.now()
+        val windowStart = today.minusDays(8)
+        val dateFormat = java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy", java.util.Locale.US)
 
-        val soap = """
-            <soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:tem="http://tempuri.org/">
-              <soapenv:Header>
-                <APIKey xmlns="http://beehivehronline.com/v1">${creds.apiKey}</APIKey>
-                <APICode xmlns="http://beehivehronline.com/v1">${creds.apiCode}</APICode>
-              </soapenv:Header>
-              <soapenv:Body>
-                <tem:GetCalendarNew>
-                  <tem:userid>$resolvedUserId</tem:userid>
-                  <tem:start>$start</tem:start>
-                  <tem:end>$end</tem:end>
-                  <tem:pageType></tem:pageType>
-                </tem:GetCalendarNew>
-              </soapenv:Body>
-            </soapenv:Envelope>
-        """.trimIndent()
+        // GetCalendarNew returns the month you ask for. A window that crosses a
+        // month boundary therefore needs one call per month, or the last few days
+        // of the previous month (exactly the 7-day window) are silently missed.
+        val months = linkedSetOf<java.time.YearMonth>()
+        months.add(java.time.YearMonth.from(windowStart))
+        months.add(java.time.YearMonth.from(today))
 
-        val xml = callSoap(creds.apiUrl, "http://tempuri.org/IBeehiveMobileService/GetCalendarNew", soap)
-            ?: return@withContext emptyList()
-
-        val items = Regex("<a:CalendarDataNew>(.*?)</a:CalendarDataNew>", RegexOption.DOT_MATCHES_ALL).findAll(xml)
-        val todayCal = java.util.Calendar.getInstance()
-        val isoFormat = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
-        val dayFormat = java.text.SimpleDateFormat("EEEE", java.util.Locale.US)
         val result = mutableListOf<RegularizationItem>()
+        val seen = mutableSetOf<String>()
 
-        for (it in items) {
-            val block = it.groupValues[1]
-            val type = Regex("<a:type>(.*?)</a:type>").find(block)?.groupValues?.get(1) ?: ""
-            if (type != "status") continue
+        for (month in months) {
+            val soap = """
+                <soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:tem="http://tempuri.org/">
+                  <soapenv:Header>
+                    <APIKey xmlns="http://beehivehronline.com/v1">${creds.apiKey}</APIKey>
+                    <APICode xmlns="http://beehivehronline.com/v1">${creds.apiCode}</APICode>
+                  </soapenv:Header>
+                  <soapenv:Body>
+                    <tem:GetCalendarNew>
+                      <tem:userid>$resolvedUserId</tem:userid>
+                      <tem:start>${month.atDay(1).format(dateFormat)}</tem:start>
+                      <tem:end>${month.atEndOfMonth().format(dateFormat)}</tem:end>
+                      <tem:pageType></tem:pageType>
+                    </tem:GetCalendarNew>
+                  </soapenv:Body>
+                </soapenv:Envelope>
+            """.trimIndent()
 
-            val title = Regex("<a:title>(.*?)</a:title>").find(block)?.groupValues?.get(1) ?: ""
-            val titleLower = title.lowercase()
-            if (!titleLower.contains("half") && !titleLower.contains("absent")) continue
+            val xml = callSoap(creds.apiUrl, "http://tempuri.org/IBeehiveMobileService/GetCalendarNew", soap)
+                ?: continue
+            val items = Regex("<a:CalendarDataNew>(.*?)</a:CalendarDataNew>", RegexOption.DOT_MATCHES_ALL)
+                .findAll(xml)
 
-            val startTag = Regex("<a:start>(.*?)</a:start>").find(block)?.groupValues?.get(1) ?: ""
-            val datePart = startTag.split("T").firstOrNull() ?: continue
-            val itemDate = try { isoFormat.parse(datePart) } catch (e: Exception) { null } ?: continue
+            for (it in items) {
+                val block = it.groupValues[1]
+                val type = Regex("<a:type>(.*?)</a:type>").find(block)?.groupValues?.get(1) ?: ""
+                if (type != "status") continue
 
-            val diffMs = todayCal.timeInMillis - itemDate.time
-            val daysAgo = (diffMs / (24 * 3600 * 1000)).toInt()
-            if (daysAgo in 1..7) {
-                result.add(
-                    RegularizationItem(
-                        date = sdf.format(itemDate),
-                        day = dayFormat.format(itemDate),
-                        status = title,
-                        daysAgo = daysAgo,
-                        daysLeft = (7 - daysAgo).coerceAtLeast(0)
+                val title = Regex("<a:title>(.*?)</a:title>").find(block)?.groupValues?.get(1) ?: ""
+                if (!com.automate.engine.RegularizationCalc.isRegularizableTitle(title)) continue
+
+                val startTag = Regex("<a:start>(.*?)</a:start>").find(block)?.groupValues?.get(1) ?: ""
+                val datePart = startTag.split("T").firstOrNull() ?: continue
+                if (!seen.add(datePart)) continue
+                val itemDate = try { java.time.LocalDate.parse(datePart) } catch (e: Exception) { null } ?: continue
+
+                val daysAgo = java.time.temporal.ChronoUnit.DAYS.between(itemDate, today).toInt()
+                if (daysAgo in 1..7) {
+                    result.add(
+                        RegularizationItem(
+                            date = itemDate.format(dateFormat),
+                            day = itemDate.dayOfWeek.getDisplayName(
+                                java.time.format.TextStyle.FULL,
+                                java.util.Locale.US
+                            ),
+                            status = title,
+                            daysAgo = daysAgo,
+                            daysLeft = (7 - daysAgo).coerceAtLeast(0)
+                        )
                     )
-                )
+                }
             }
         }
         result.sortedByDescending { it.daysAgo }
+    }
+
+    /**
+     * Fetches one day's attendance (DailyAttendanceID, real Time In/Out and shift).
+     * This is the same read-only call the official regularization screen uses.
+     */
+    suspend fun getAttendance(date: String, userId: Int? = null): AttendanceDay? = withContext(Dispatchers.IO) {
+        val resolvedUserId = userId ?: getUserId()
+        val creds = getCredentials()
+        val inner = "<tem:userid>$resolvedUserId</tem:userid><tem:date>${xmlEscape(date)}</tem:date>"
+        val xml = callSoap(
+            creds.apiUrl,
+            "http://tempuri.org/IBeehiveMobileService/GetAttendance",
+            soapEnvelope("GetAttendance", inner, creds)
+        ) ?: return@withContext null
+
+        AttendanceDay(
+            isError = tagValue(xml, "IsError").toBoolean(),
+            errorMsg = tagValue(xml, "ErrorMsg"),
+            dailyAttendanceId = tagValue(xml, "DailyAttendanceID").toIntOrNull() ?: 0,
+            fullDayStatus = tagValue(xml, "FullDayStatus"),
+            inTime = tagValue(xml, "InTime"),
+            outTime = tagValue(xml, "OutTime"),
+            shiftInTime = tagValue(xml, "ShiftInTime"),
+            shiftOutTime = tagValue(xml, "ShiftOutTime"),
+            workingHours = tagValue(xml, "WorkingHours")
+        )
+    }
+
+    /**
+     * Read-only preview. The official app shows this before saving so the user can
+     * see that the proposed times really produce "Present".
+     */
+    suspend fun getFinalDayStatus(
+        date: String,
+        inTime: String,
+        outDate: String,
+        outTime: String,
+        dailyAttendanceId: Int,
+        reason: String,
+        userId: Int? = null
+    ): FinalDayPreview? = withContext(Dispatchers.IO) {
+        val resolvedUserId = userId ?: getUserId()
+        val creds = getCredentials()
+        val inner = buildString {
+            append("<tem:userid>$resolvedUserId</tem:userid>")
+            append("<tem:AttendanceApplicationID>0</tem:AttendanceApplicationID>")
+            append("<tem:DailyattendanceID>$dailyAttendanceId</tem:DailyattendanceID>")
+            append("<tem:InDate>${xmlEscape(date)}</tem:InDate>")
+            append("<tem:InTime>${xmlEscape(inTime)}</tem:InTime>")
+            append("<tem:OutDate>${xmlEscape(outDate)}</tem:OutDate>")
+            append("<tem:OutTime>${xmlEscape(outTime)}</tem:OutTime>")
+            append("<tem:AttendanceType>Regularize</tem:AttendanceType>")
+            append("<tem:Reason>${xmlEscape(reason)}</tem:Reason>")
+        }
+        val xml = callSoap(
+            creds.apiUrl,
+            "http://tempuri.org/IBeehiveMobileService/GetAttendanceFinalDayStatus",
+            soapEnvelope("GetAttendanceFinalDayStatus", inner, creds)
+        ) ?: return@withContext null
+
+        FinalDayPreview(
+            isError = tagValue(xml, "IsError").toBoolean(),
+            errorMsg = tagValue(xml, "ErrorMsg"),
+            finalDayStatus = tagValue(xml, "finalDayStatus"),
+            totalWorkingHours = tagValue(xml, "totalWorkingHours")
+        )
+    }
+
+    /**
+     * Submits the regularization application. This is a write, so callers must have
+     * explicit user approval first.
+     */
+    suspend fun saveAttendanceApplication(
+        date: String,
+        inTime: String,
+        outDate: String,
+        outTime: String,
+        dailyAttendanceId: Int,
+        reason: String,
+        userId: Int? = null
+    ): ApplicationSaveResult = withContext(Dispatchers.IO) {
+        val resolvedUserId = userId ?: getUserId()
+        val creds = getCredentials()
+        val inner = buildString {
+            append("<tem:AttendanceApplicationID>0</tem:AttendanceApplicationID>")
+            append("<tem:userid>$resolvedUserId</tem:userid>")
+            append("<tem:InDate>${xmlEscape(date)}</tem:InDate>")
+            append("<tem:InTime>${xmlEscape(inTime)}</tem:InTime>")
+            append("<tem:OutDate>${xmlEscape(outDate)}</tem:OutDate>")
+            append("<tem:OutTime>${xmlEscape(outTime)}</tem:OutTime>")
+            append("<tem:AttendanceType>Regularize</tem:AttendanceType>")
+            append("<tem:Reason>${xmlEscape(reason)}</tem:Reason>")
+            append("<tem:DailyattendanceID>$dailyAttendanceId</tem:DailyattendanceID>")
+        }
+        val xml = callSoap(
+            creds.apiUrl,
+            "http://tempuri.org/IBeehiveMobileService/SaveAttendanceApplication",
+            soapEnvelope("SaveAttendanceApplication", inner, creds)
+        ) ?: return@withContext ApplicationSaveResult(true, "No response from Beehive", 0)
+
+        if (!xml.contains("<a:IsError>")) {
+            return@withContext ApplicationSaveResult(true, "Unparseable Beehive response", 0)
+        }
+        ApplicationSaveResult(
+            isError = tagValue(xml, "IsError").toBoolean(),
+            errorMsg = tagValue(xml, "ErrorMsg"),
+            applicationId = tagValue(xml, "AttendanceApplicationID").toIntOrNull() ?: 0
+        )
     }
 
     /**
@@ -362,9 +507,35 @@ class BeehiveMobileClient @Inject constructor(
     }
 
     private suspend fun getUserId(): Int {
-        val stored = variableStore.getStringVariable("beehive_user_id")
-        return stored.toIntOrNull() ?: DEFAULT_USER_ID
+        val stored = variableStore.getStringVariable("beehive_user_id").toIntOrNull()
+        if (stored != null) return stored
+        // First punch after install / after switching accounts: resolve the id from
+        // the configured login instead of silently using the original owner's id.
+        val configured = variableStore.getBeehiveUser().ifBlank { DEFAULT_USER_NAME }
+        return validateUserName(configured) ?: DEFAULT_USER_ID
     }
+
+    private fun soapEnvelope(action: String, inner: String, creds: ApiCredentials): String = """
+        <soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:tem="http://tempuri.org/">
+          <soapenv:Header>
+            <APIKey xmlns="http://beehivehronline.com/v1">${creds.apiKey}</APIKey>
+            <APICode xmlns="http://beehivehronline.com/v1">${creds.apiCode}</APICode>
+          </soapenv:Header>
+          <soapenv:Body>
+            <tem:$action>$inner</tem:$action>
+          </soapenv:Body>
+        </soapenv:Envelope>
+    """.trimIndent()
+
+    private fun tagValue(xml: String, tag: String): String =
+        Regex("<a:$tag>([^<]*)</a:$tag>").find(xml)?.groupValues?.get(1) ?: ""
+
+    private fun xmlEscape(value: String): String = value
+        .replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace("\"", "&quot;")
+        .replace("'", "&apos;")
 
     private fun callSoap(endpoint: String, soapAction: String, envelope: String): String? {
         return try {

@@ -31,6 +31,7 @@ class TaskRunner @Inject constructor(
     private val triggerManagerProvider: dagger.Lazy<TriggerManager>,
     private val metroTicketFlow: com.automate.profiles.metro.MetroTicketFlow,
     private val beehiveMobileClient: com.automate.network.BeehiveMobileClient,
+    private val regularizationManager: com.automate.engine.RegularizationManager,
     private val speaker: com.automate.voice.BriefingSpeaker,
     private val taskRepositoryProvider: dagger.Lazy<com.automate.domain.repository.TaskRepository>
 ) {
@@ -42,6 +43,16 @@ class TaskRunner @Inject constructor(
     private var timeInJob: Job? = null
     private var timeOutJob: Job? = null
     private var metroJob: Job? = null
+
+    /**
+     * True when the user has NOT switched the named automation off.
+     * The dashboard toggle writes [Task.isEnabled]. Absence of a matching task
+     * means "allowed" so deleting a row can never brick punching.
+     */
+    private suspend fun isAutomationEnabled(keyword: String): Boolean = runCatching {
+        val tasks = taskRepositoryProvider.get().getAllTasks().firstOrNull().orEmpty()
+        tasks.find { it.name.contains(keyword, ignoreCase = true) }?.isEnabled ?: true
+    }.getOrDefault(true)
 
     companion object {
         /**
@@ -158,11 +169,9 @@ class TaskRunner @Inject constructor(
         manager.notify(notificationId++, notification)
         Log.i(TAG, "Morning prompt sent with Office, WFH, and Stay Home options")
 
-        // Persist prompt state for in-app UI popup dialog
-        scope.launch {
-            variableStore.setVariable("pending_prompt", "MORNING")
-            announceMorningPromptWithBriefing()
-        }
+        // Speech runs in a short foreground service so a cold, backgrounded process
+        // still has time to fetch the briefing and start the TTS engine.
+        MorningPromptService.start(context)
     }
 
     suspend fun announceMorningPromptWithBriefing(isPostPunch: Boolean = false) {
@@ -244,23 +253,81 @@ class TaskRunner @Inject constructor(
                     executeWorkFromHomeFlow()
                 }
             }
+            promptForRegularization()
         }
     }
 
+    private suspend fun promptForRegularization() {
+        val candidates = try {
+            regularizationManager.buildCandidates()
+        } catch (e: Exception) {
+            Log.w(TAG, "Regularization candidate build failed: ${e.message}")
+            return
+        }
+        if (candidates.isEmpty()) {
+            Log.i(TAG, "No regularizable days in the 7-day window")
+            return
+        }
+        val dates = candidates.joinToString(", ") { "${it.day} ${it.date}" }
+        val word = if (candidates.size == 1) "day" else "days"
+        speaker.speakQueued(
+            "You have ${candidates.size} attendance $word to regularize: $dates. " +
+                "Please review and approve in AutoMate."
+        )
+        showRegularizationNotification(candidates.size)
+    }
+
+    private fun showRegularizationNotification(count: Int) {
+        val intent = android.content.Intent(context, com.automate.MainActivity::class.java).apply {
+            action = "OPEN_REGULARIZATION"
+            flags = android.content.Intent.FLAG_ACTIVITY_NEW_TASK or
+                android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pendingIntent = android.app.PendingIntent.getActivity(
+            context,
+            110,
+            intent,
+            android.app.PendingIntent.FLAG_UPDATE_CURRENT or
+                android.app.PendingIntent.FLAG_IMMUTABLE
+        )
+        val notification = androidx.core.app.NotificationCompat.Builder(
+            context,
+            com.automate.AutoMateApp.CHANNEL_REGULARIZATION
+        )
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle("Regularization needed")
+            .setContentText(
+                "$count attendance ${if (count == 1) "day" else "days"} in the 7-day window. " +
+                    "Tap to review and apply."
+            )
+            .setPriority(androidx.core.app.NotificationCompat.PRIORITY_HIGH)
+            .setCategory(androidx.core.app.NotificationCompat.CATEGORY_REMINDER)
+            .setContentIntent(pendingIntent)
+            .setAutoCancel(true)
+            .addAction(android.R.drawable.ic_menu_edit, "Review", pendingIntent)
+            .build()
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+        manager.notify(notificationId++, notification)
+        Log.i(TAG, "Regularization notification posted for $count day(s)")
+    }
+
+    private fun todayKey(): String = java.time.LocalDate.now().toString()
+
     suspend fun executeWorkFromHomeFlow() {
-        Log.i(TAG, "Starting Work From Home automation flow (Desktop Level)")
+        if (!isAutomationEnabled("Time-In")) {
+            Log.i(TAG, "Time-In task is switched OFF on the dashboard — skipping WFH punch")
+            return
+        }
+        Log.i(TAG, "Starting Work From Home automation flow (Direct Beehive API)")
         val pm = context.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
         val wakeLock = pm.newWakeLock(
             android.os.PowerManager.PARTIAL_WAKE_LOCK,
             "AutoMate::WfhTimeInWakeLock"
         ).apply {
             setReferenceCounted(false)
-            acquire(60_000L)
+            acquire(90_000L)
         }
         try {
-            variableStore.setWorkFromHome(true)
-            variableStore.setGoingToWork(true)
-
             // Stop office geofence & location monitoring since user is at home, but keep notification active
             runCatching {
                 triggerManagerProvider.get().stopLocationTracking()
@@ -270,49 +337,90 @@ class TaskRunner @Inject constructor(
                 Log.i(TAG, "Office geofences and location tracking paused for Work From Home; KeepAliveService active")
             }
 
-            // Execute desktop-level Time-In punch (no physical office geofence coordinates required)
-            Log.i(TAG, "WFH: executing desktop-level Time-In without office geofence coordinates")
-            val punchSuccess = CodespacePipeline.triggerDesktopPunch(variableStore, "in")
-            Log.i(TAG, "Desktop WFH Time-In result: ok=$punchSuccess")
+            // Obtain coordinates (device location or fallback office coordinates)
+            val location = triggerManagerProvider.get().getLastKnownLocation()
+            val coords = location ?: Pair(19.1329708, 72.9183115)
 
-            val nowMs = System.currentTimeMillis()
-            variableStore.setTimedInToday(true)
-            variableStore.setVariable("time_in_epoch_ms", nowMs.toString(), "LONG")
-            variableStore.setTimeInLocation(0.0, 0.0)
+            var attempt = 1
+            var success = false
+            var lastError = ""
 
-            // Update last run for Room DB task
-            runCatching {
-                val tasks = taskRepositoryProvider.get().getAllTasks().firstOrNull()
-                tasks?.find { it.name.contains("Time-In", ignoreCase = true) }?.let { t ->
-                    taskRepositoryProvider.get().updateLastRun(t.id, "SUCCESS")
-                    Log.i(TAG, "Updated last run for task '${t.name}' (id=${t.id})")
+            while (kotlinx.coroutines.currentCoroutineContext().isActive && !success && attempt <= 3) {
+                Log.i(TAG, "Attempting Direct Beehive WFH Time-In punch (attempt #$attempt) at ${coords.first}, ${coords.second}")
+                showStatusNotification("WFH Time-In Attempting", "Attempt #$attempt: recording time-in on Beehive server...", locked = false)
+
+                val punchResult = beehiveMobileClient.punchTimeIn(coords.first, coords.second)
+                if (punchResult is com.automate.network.BeehiveMobileClient.PunchResult.Success) {
+                    success = true
+                    Log.i(TAG, "Direct Beehive WFH Time-In succeeded on attempt #$attempt: ${punchResult.message}")
+                    break
+                } else if (punchResult is com.automate.network.BeehiveMobileClient.PunchResult.Failure) {
+                    lastError = punchResult.error
+                    Log.e(TAG, "Direct Beehive WFH Time-In attempt #$attempt failed: $lastError")
+                    showStatusNotification("WFH Time-In Retrying", "Attempt #$attempt failed: $lastError. Retrying...", locked = false)
+                    attempt++
+                    if (attempt <= 3) {
+                        delay(15_000L)
+                    }
                 }
-            }.onFailure { Log.w(TAG, "Could not update task lastRun: ${it.message}") }
+            }
 
-            // Calculate work duration:
-            // Saturday: strictly 7.0 hours
-            // Mon-Fri: strictly 8.5 hours (8 hours 30 mins)
-            val cal = java.util.Calendar.getInstance()
-            val isSaturday = cal.get(java.util.Calendar.DAY_OF_WEEK) == java.util.Calendar.SATURDAY
-            val durationHours = if (isSaturday) 7.0 else 8.5
-            val durationMs = (durationHours * 3600 * 1000).toLong()
-            val targetTimeOutEpochMs = nowMs + durationMs
+            if (success) {
+                variableStore.setWorkFromHome(true)
+                variableStore.setGoingToWork(true)
+                variableStore.setTimedInToday(true)
+                val nowMs = System.currentTimeMillis()
+                variableStore.setVariable("time_in_epoch_ms", nowMs.toString(), "LONG")
+                variableStore.setTimeInLocation(coords.first, coords.second)
+                variableStore.setPunchLocation(todayKey(), "Home")
 
-            variableStore.setWfhTargetTimeOutMs(targetTimeOutEpochMs)
-            scheduleWfhTimeOutAlarm(targetTimeOutEpochMs)
+                // Update last run for Room DB task
+                runCatching {
+                    val tasks = taskRepositoryProvider.get().getAllTasks().firstOrNull()
+                    tasks?.find { it.name.contains("Time-In", ignoreCase = true) }?.let { t ->
+                        taskRepositoryProvider.get().updateLastRun(t.id, "SUCCESS")
+                        Log.i(TAG, "Updated last run for task '${t.name}' (id=${t.id})")
+                    }
+                }.onFailure { Log.w(TAG, "Could not update task lastRun: ${it.message}") }
 
-            KeepAliveService.refreshNotification(context)
+                // Calculate work duration:
+                // Saturday: strictly 7.0 hours
+                // Mon-Fri: strictly 8.5 hours (8 hours 30 mins)
+                val cal = java.util.Calendar.getInstance()
+                val isSaturday = cal.get(java.util.Calendar.DAY_OF_WEEK) == java.util.Calendar.SATURDAY
+                val durationHours = if (isSaturday) 7.0 else 8.5
+                val durationMs = (durationHours * 3600 * 1000).toLong()
+                val targetTimeOutEpochMs = nowMs + durationMs
 
-            val timeFormatter = java.text.SimpleDateFormat("h:mm a", java.util.Locale.US)
-            val targetClock = timeFormatter.format(java.util.Date(targetTimeOutEpochMs))
-            val shiftDescription = if (isSaturday) "7 hour" else "8 hour 30 minute"
+                variableStore.setWfhTargetTimeOutMs(targetTimeOutEpochMs)
+                scheduleWfhTimeOutAlarm(targetTimeOutEpochMs)
 
-            showStatusNotification(
-                "Work From Home (Active)",
-                "Time-In recorded. Time-Out scheduled at $targetClock ($shiftDescription shift)."
-            )
+                KeepAliveService.refreshNotification(context)
 
-            speaker.speak("Working from home. Time in recorded. Your $shiftDescription shift will complete at $targetClock. AutoMate will record your Time-Out automatically.")
+                val timeFormatter = java.text.SimpleDateFormat("h:mm a", java.util.Locale.US)
+                val targetClock = timeFormatter.format(java.util.Date(targetTimeOutEpochMs))
+                val shiftDescription = if (isSaturday) "7 hour" else "8 hour 30 minute"
+
+                showStatusNotification(
+                    "Work From Home (Active)",
+                    "Time-In recorded. Time-Out scheduled at $targetClock ($shiftDescription shift).",
+                    locked = true
+                )
+
+                speaker.speak("Working from home. Time in recorded on Beehive server. Your $shiftDescription shift will complete at $targetClock. AutoMate will record your Time-Out automatically.")
+            } else {
+                Log.e(TAG, "All WFH Time-In punch attempts failed on Beehive server: $lastError")
+                variableStore.setWorkFromHome(false)
+                variableStore.setGoingToWork(false)
+                variableStore.setTimedInToday(false)
+
+                showStatusNotification(
+                    "WFH Time-In Failed",
+                    "Server error: $lastError. Please punch manually in Beehive app.",
+                    locked = false
+                )
+                speaker.speak("Work from home time-in could not be recorded on Beehive server: $lastError. Please punch manually.")
+            }
         } finally {
             try {
                 if (wakeLock.isHeld) wakeLock.release()
@@ -352,37 +460,76 @@ class TaskRunner @Inject constructor(
     }
 
     suspend fun performWfhTimeOut() {
-        Log.i(TAG, "WFH: executing desktop-level Time-Out without office geofence coordinates")
+        if (!isAutomationEnabled("Time-Out")) {
+            Log.i(TAG, "Time-Out task is switched OFF on the dashboard — skipping WFH time-out punch")
+            return
+        }
+        Log.i(TAG, "WFH: executing Direct Beehive Time-Out punch")
         val pm = context.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
         val wakeLock = pm.newWakeLock(
             android.os.PowerManager.PARTIAL_WAKE_LOCK,
             "AutoMate::WfhTimeOutWakeLock"
         ).apply {
             setReferenceCounted(false)
-            acquire(60_000L)
+            acquire(90_000L)
         }
         try {
-            val punchSuccess = CodespacePipeline.triggerDesktopPunch(variableStore, "out")
-            Log.i(TAG, "Desktop WFH Time-Out result: ok=$punchSuccess")
+            val location = triggerManagerProvider.get().getLastKnownLocation()
+            val coords = location ?: Pair(19.1329708, 72.9183115)
 
-            disarmForToday("Work from home completed")
-            variableStore.setWorkFromHome(false)
+            var attempt = 1
+            var success = false
+            var lastError = ""
 
-            runCatching {
-                val tasks = taskRepositoryProvider.get().getAllTasks().firstOrNull()
-                tasks?.find { it.name.contains("Time-Out", ignoreCase = true) }?.let { t ->
-                    taskRepositoryProvider.get().updateLastRun(t.id, "SUCCESS")
-                    Log.i(TAG, "Updated last run for task '${t.name}' (id=${t.id})")
+            while (kotlinx.coroutines.currentCoroutineContext().isActive && !success && attempt <= 3) {
+                Log.i(TAG, "Attempting Direct Beehive WFH Time-Out punch (attempt #$attempt) at ${coords.first}, ${coords.second}")
+                showStatusNotification("WFH Time-Out Attempting", "Attempt #$attempt: recording time-out...", locked = false)
+
+                val punchResult = beehiveMobileClient.punchTimeOut(coords.first, coords.second)
+                if (punchResult is com.automate.network.BeehiveMobileClient.PunchResult.Success) {
+                    success = true
+                    Log.i(TAG, "Direct Beehive WFH Time-Out punch succeeded on attempt #$attempt!")
+                    break
+                } else if (punchResult is com.automate.network.BeehiveMobileClient.PunchResult.Failure) {
+                    lastError = punchResult.error
+                    Log.e(TAG, "WFH Time-Out punch attempt #$attempt failed: $lastError. Retrying in 15s...")
+                    showStatusNotification("WFH Time-Out Retrying", "Attempt #$attempt failed: $lastError. Retrying...", locked = false)
+                    attempt++
+                    if (attempt <= 3) {
+                        delay(15_000L)
+                    }
                 }
-            }.onFailure { Log.w(TAG, "Could not update task lastRun: ${it.message}") }
+            }
 
-            val timeFormatter = java.text.SimpleDateFormat("h:mm a", java.util.Locale.US)
-            val clockNow = timeFormatter.format(java.util.Date())
-            showStatusNotification(
-                "Work From Home Complete",
-                "Time-Out recorded at $clockNow. AutoMate is off for today."
-            )
-            speaker.speak("Work from home complete. Time out recorded successfully. Have a good evening!")
+            if (success) {
+                disarmForToday("Work from home completed")
+                variableStore.setWorkFromHome(false)
+
+                runCatching {
+                    val tasks = taskRepositoryProvider.get().getAllTasks().firstOrNull()
+                    tasks?.find { it.name.contains("Time-Out", ignoreCase = true) }?.let { t ->
+                        taskRepositoryProvider.get().updateLastRun(t.id, "SUCCESS")
+                        Log.i(TAG, "Updated last run for task '${t.name}' (id=${t.id})")
+                    }
+                }.onFailure { Log.w(TAG, "Could not update task lastRun: ${it.message}") }
+
+                val timeFormatter = java.text.SimpleDateFormat("h:mm a", java.util.Locale.US)
+                val clockNow = timeFormatter.format(java.util.Date())
+                showStatusNotification(
+                    "Work From Home Complete",
+                    "Time-Out recorded at $clockNow. AutoMate is off for today.",
+                    locked = false
+                )
+                speaker.speak("Work from home complete. Time out recorded successfully. Have a good evening!")
+            } else {
+                Log.e(TAG, "All WFH Time-Out punch attempts failed on Beehive server: $lastError")
+                showStatusNotification(
+                    "WFH Time-Out Failed",
+                    "Server error: $lastError. Please punch out manually in Beehive app.",
+                    locked = false
+                )
+                speaker.speak("Work from home time out could not be recorded on Beehive server: $lastError. Please punch out manually.")
+            }
         } finally {
             try {
                 if (wakeLock.isHeld) wakeLock.release()
@@ -829,6 +976,10 @@ class TaskRunner @Inject constructor(
     }
 
     private suspend fun executeTimeInFlow(accountId: Long) {
+        if (!isAutomationEnabled("Time-In")) {
+            Log.i(TAG, "Time-In task is switched OFF on the dashboard — skipping punch")
+            return
+        }
         val pm = context.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
         val wakeLock = pm.newWakeLock(
             android.os.PowerManager.PARTIAL_WAKE_LOCK,
@@ -877,6 +1028,12 @@ class TaskRunner @Inject constructor(
         if (location != null) {
             variableStore.setTimeInLocation(location.first, location.second)
         }
+
+        val pendingName = variableStore.consumePendingTimeInLocationName()
+        val locationName = pendingName
+            ?: (if (location != null) triggerManagerProvider.get().nearestGeofenceName(location) else null)
+            ?: "Office"
+        variableStore.setPunchLocation(todayKey(), locationName)
 
         scheduleTimeOutPrompts()
 
@@ -1176,6 +1333,10 @@ class TaskRunner @Inject constructor(
     // === Headless Direct REST Time-Out Flow ===
 
     suspend fun performTimeOut(force: Boolean = false) {
+        if (!isAutomationEnabled("Time-Out")) {
+            Log.i(TAG, "Time-Out task is switched OFF on the dashboard — skipping punch")
+            return
+        }
         if (timeOutJob?.isActive == true) {
             Log.i(TAG, "performTimeOut already running — ignoring duplicate trigger")
             return

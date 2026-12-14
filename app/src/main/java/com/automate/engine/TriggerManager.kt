@@ -571,6 +571,7 @@ class TriggerManager @Inject constructor(
         // means the user really went to the office, even if the morning prompt was
         // never answered. (A plain ENTER transition is verified before arming.)
         variableStore.setTimeInLocation(inside.latitude, inside.longitude)
+        variableStore.setPendingTimeInLocationName(inside.name)
         closeNearbyMap()
         taskRunner.autoArmAndTimeIn()
     }
@@ -796,6 +797,20 @@ class TriggerManager @Inject constructor(
             Log.e(TAG, "Failed to get last known location", e)
             null
         }
+    }
+
+    suspend fun nearestGeofenceName(point: Pair<Double, Double>): String? {
+        val locations = try {
+            geofenceLocationDao.getAllLocations().first()
+        } catch (e: Exception) {
+            return null
+        }
+        if (locations.isEmpty()) return null
+        return locations.minByOrNull { fence ->
+            val out = FloatArray(1)
+            Location.distanceBetween(point.first, point.second, fence.latitude, fence.longitude, out)
+            out[0]
+        }?.name
     }
 
     // === PendingIntent ===

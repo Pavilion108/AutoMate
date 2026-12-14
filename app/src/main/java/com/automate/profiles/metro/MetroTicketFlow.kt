@@ -38,6 +38,7 @@ class MetroTicketFlow @Inject constructor(
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private var job: Job? = null
     private var wakeLock: PowerManager.WakeLock? = null
+    @Volatile private var botNumberForPayment: String = MetroTicketProfile.DEFAULT_BOT_NUMBER
 
     companion object {
         private const val TAG = "MetroTicketFlow"
@@ -47,6 +48,7 @@ class MetroTicketFlow @Inject constructor(
     fun start(tripTypeOverride: String? = null) {
         job?.cancel()
         job = scope.launch {
+            purgeStaleTickets()
             acquireWakeLock()
             val tripType = tripTypeOverride ?: runCatching { variableStore.getStringVariable("metro_trip_type") }
                 .getOrDefault("").ifEmpty { MetroTicketProfile.DEFAULT_TRIP_TYPE }
@@ -55,6 +57,7 @@ class MetroTicketFlow @Inject constructor(
 
             val botNumber = runCatching { variableStore.getStringVariable("metro_bot_number") }
                 .getOrDefault("").ifEmpty { MetroTicketProfile.DEFAULT_BOT_NUMBER }
+            botNumberForPayment = botNumber
             val rawSource = runCatching { variableStore.getStringVariable("metro_source_station") }
                 .getOrDefault("")
             val source = if (rawSource.isBlank() || rawSource.equals("kurla", ignoreCase = true)) {
@@ -78,8 +81,31 @@ class MetroTicketFlow @Inject constructor(
 
                     val isReturn = tripType.equals("Return", ignoreCase = true)
                     var ticketFound = false
-                    for (attempt in 1..6) {
-                        delay(3500)
+                    var lastStage = ""
+                    val deadline = System.currentTimeMillis() + 6 * 60_000L
+                    while (System.currentTimeMillis() < deadline && !ticketFound) {
+                        delay(5000)
+                        val status = CodespacePipeline.fetchMetroStatus(variableStore)
+                        val stage = status?.optString("stage").orEmpty()
+                        val detail = status?.optString("detail").orEmpty()
+                        if (stage != lastStage && stage.isNotEmpty()) {
+                            lastStage = stage
+                            Log.i(TAG, "Metro status: $stage — $detail")
+                            when (stage) {
+                                "starting", "chat" -> sendNotification("Opening WhatsApp", detail.ifEmpty { "Starting the booking chat..." })
+                                "portal" -> sendNotification("Booking in Progress", detail.ifEmpty { "Selecting journey on Billeasy..." })
+                                "waiting_payment" -> {
+                                    sendNotification("Pay Now", "Complete the UPI payment in the WhatsApp chat. The ticket appears here automatically.")
+                                    speaker.speak("Your metro order is ready. Complete the UPI payment in WhatsApp.")
+                                    openPaymentOnPhone(botNumberForPayment)
+                                }
+                                "failed" -> {
+                                    sendNotification("Metro Booking Failed", detail.ifEmpty { "Could not complete the booking." })
+                                    break
+                                }
+                            }
+                        }
+
                         val ok = CodespacePipeline.fetchMetroTicket(context, variableStore, isReturn = false)
                         if (ok) {
                             ticketFound = true
@@ -91,12 +117,12 @@ class MetroTicketFlow @Inject constructor(
                     }
 
                     if (ticketFound || isOutwardTicketReady()) {
-                        Log.i(TAG, "Ticket QR ready — updating watch status and phone notification")
-                        showOutwardTicketOnWatch()
+                        Log.i(TAG, "Real ticket QR ready — showing it and updating the watch")
+                        showOutwardTicketFullPopup()
                         sendNotification("Metro Ticket Ready", "QR Code ready. Gate scan active.")
-                    } else {
-                        Log.i(TAG, "Order placed in cloud browser. Ticket will sync when payment is confirmed.")
-                        sendNotification("Booking Dispatched", "Order placed in browser. Complete UPI payment to release QR.")
+                    } else if (lastStage != "failed") {
+                        Log.i(TAG, "Order dispatched; waiting for payment before any QR is shown.")
+                        sendNotification("Booking Dispatched", "Complete the UPI payment in WhatsApp to release the QR.")
                     }
                 } else {
                     sendNotification("Booking Warning", "Could not reach cloud relay. Please verify network.")
@@ -163,12 +189,89 @@ class MetroTicketFlow @Inject constructor(
         }
     }
 
-    fun isReturnTicketReady(): Boolean {
-        return File(context.filesDir, "metro_return_qr.png").exists()
+    /**
+     * Brings the payment up on the phone itself. The order is dispatched to the bot's
+     * WhatsApp chat, so we open that chat (and post a full-screen shortcut) instead of
+     * leaving the user to hunt for the message. Payment stays manual.
+     */
+    fun openPaymentOnPhone(botNumber: String = botNumberForPayment) {
+        val digits = botNumber.replace(Regex("[^0-9]"), "").ifEmpty { "919670008889" }
+        val chatIntent = Intent(Intent.ACTION_VIEW, Uri.parse("whatsapp://send?phone=$digits")).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            setPackage("com.whatsapp")
+        }
+        try {
+            context.startActivity(chatIntent)
+            Log.i(TAG, "Opened WhatsApp chat $digits for payment")
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not open WhatsApp chat directly: ${e.message}")
+            runCatching {
+                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$digits")).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                })
+            }
+        }
+
+        val pending = PendingIntent.getActivity(
+            context, 9910, chatIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val notif = NotificationCompat.Builder(context, AutoMateApp.CHANNEL_METRO_TICKET)
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle("Complete metro payment")
+            .setContentText("Tap to open the WhatsApp order and pay within 5 minutes.")
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setContentIntent(pending)
+            .setFullScreenIntent(pending, true)
+            .setAutoCancel(true)
+            .build()
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        manager.notify(9911, notif)
     }
 
-    fun isOutwardTicketReady(): Boolean {
-        return File(context.filesDir, "metro_outward_qr.png").exists()
+    fun isReturnTicketReady(): Boolean = isFresh(File(context.filesDir, "metro_return_qr.png"))
+
+    fun isOutwardTicketReady(): Boolean = isFresh(File(context.filesDir, "metro_outward_qr.png"))
+
+    private fun startOfToday(): Long = java.util.Calendar.getInstance().apply {
+        set(java.util.Calendar.HOUR_OF_DAY, 0)
+        set(java.util.Calendar.MINUTE, 0)
+        set(java.util.Calendar.SECOND, 0)
+        set(java.util.Calendar.MILLISECOND, 0)
+    }.timeInMillis
+
+    /** A ticket only counts if it was fetched today; yesterday's QR is a dummy. */
+    private fun isFresh(file: File): Boolean =
+        file.exists() && file.length() > 0 && file.lastModified() >= startOfToday()
+
+    /**
+     * Deletes any ticket that is not from today. The app used to keep (and re-show)
+     * yesterday's placeholder QR at time-out; a stale QR is worse than none.
+     */
+    fun purgeStaleTickets() {
+        for (name in listOf("metro_outward_qr.png", "metro_return_qr.png")) {
+            val internal = File(context.filesDir, name)
+            if (internal.exists() && !isFresh(internal)) {
+                internal.delete()
+                Log.i(TAG, "Purged stale internal ticket $name")
+            }
+            try {
+                val gallery = File(
+                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES),
+                    "MetroTickets/$name"
+                )
+                if (gallery.exists() && !isFresh(gallery)) {
+                    gallery.delete()
+                    Log.i(TAG, "Purged stale gallery ticket $name")
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Could not purge gallery ticket $name", e)
+            }
+        }
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        manager.cancel(9901)
+        manager.cancel(9902)
     }
 
     fun showOutwardTicketOnWatch() {
@@ -181,6 +284,11 @@ class MetroTicketFlow @Inject constructor(
 
     fun showTicketOnWatch(isReturn: Boolean) {
         val bitmap = getSavedTicketBitmap(isReturn)
+        if (bitmap == null) {
+            // Never surface a placeholder. If there is no real QR from today, stay quiet.
+            Log.i(TAG, "No fresh ${if (isReturn) "return" else "outward"} ticket — skipping dummy QR")
+            return
+        }
 
         // Clean ASCII text to prevent [?] font glyph rendering errors on RTOS watches
         val title = if (isReturn) "[METRO] Return: Azad Nagar to Andheri" else "[METRO] Outward: Andheri to Azad Nagar"
@@ -233,14 +341,16 @@ class MetroTicketFlow @Inject constructor(
     fun getSavedTicketBitmap(isReturn: Boolean): Bitmap? {
         val fileName = if (isReturn) "metro_return_qr.png" else "metro_outward_qr.png"
         val file = File(context.filesDir, fileName)
-        if (file.exists() && file.length() > 0) {
-            val bmp = BitmapFactory.decodeFile(file.absolutePath)
-            if (bmp != null) {
-                savePublicGalleryCopy(bmp, fileName)
-                return bmp
-            }
+        if (!isFresh(file)) {
+            if (file.exists()) file.delete()
+            return null
         }
-        return null
+        val bmp = BitmapFactory.decodeFile(file.absolutePath)
+        if (bmp == null) {
+            file.delete()
+            return null
+        }
+        return bmp
     }
 
     fun saveRealTicket(bitmap: Bitmap, isReturn: Boolean) {

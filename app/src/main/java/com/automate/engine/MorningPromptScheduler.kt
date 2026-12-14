@@ -22,6 +22,7 @@ import java.util.Calendar
 object MorningPromptScheduler {
     private const val TAG = "MorningPromptScheduler"
     const val REQUEST_CODE = 8888
+    private const val AHEAD_DAYS = 7
 
     fun scheduleNext(context: Context) {
         val prefs = context.getSharedPreferences("automate_prefs", Context.MODE_PRIVATE)
@@ -37,38 +38,18 @@ object MorningPromptScheduler {
         schedule(context, hour, minute)
     }
 
+    /**
+     * Schedules the next [AHEAD_DAYS] occurrences instead of a single one.
+     *
+     * A one-shot alarm depends on the broadcast rescheduling tomorrow's alarm before the
+     * process is frozen. If MIUI kills the app mid-broadcast, the whole chain is lost and
+     * the prompt silently stops for days. Pre-loading a week of exact alarms means one
+     * dead process only costs a single day.
+     */
     fun schedule(context: Context, hour: Int, minute: Int) {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
 
-        val intent = Intent(context, GeofenceBroadcastReceiver::class.java).apply {
-            action = "MORNING_PROMPT"
-        }
-        val pendingIntent = PendingIntent.getBroadcast(
-            context,
-            REQUEST_CODE,
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        val calendar = Calendar.getInstance().apply {
-            set(Calendar.HOUR_OF_DAY, hour)
-            set(Calendar.MINUTE, minute)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
-
-            // If time has already passed today, advance to tomorrow
-            if (timeInMillis <= System.currentTimeMillis()) {
-                add(Calendar.DAY_OF_YEAR, 1)
-            }
-
-            // Skip Sunday only! Saturday is a working day (7h shift).
-            if (get(Calendar.DAY_OF_WEEK) == Calendar.SUNDAY) {
-                add(Calendar.DAY_OF_YEAR, 1) // Sunday -> Monday
-            }
-        }
-
-        val triggerAtMs = calendar.timeInMillis
-        Log.i(TAG, "Scheduling exact morning prompt alarm for ${java.util.Date(triggerAtMs)} (epoch=$triggerAtMs)")
+        cancel(context)
 
         val showIntent = PendingIntent.getActivity(
             context,
@@ -80,20 +61,52 @@ object MorningPromptScheduler {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        try {
-            alarmManager.setAlarmClock(
-                AlarmManager.AlarmClockInfo(triggerAtMs, showIntent),
-                pendingIntent
+        val triggers = nextOccurrences(hour, minute, AHEAD_DAYS)
+        for ((index, triggerAtMs) in triggers.withIndex()) {
+            val intent = Intent(context, GeofenceBroadcastReceiver::class.java).apply {
+                action = "MORNING_PROMPT"
+            }
+            val pendingIntent = PendingIntent.getBroadcast(
+                context,
+                REQUEST_CODE + index,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
-            Log.i(TAG, "Successfully scheduled alarm clock for morning prompt")
-        } catch (e: SecurityException) {
-            Log.w(TAG, "setAlarmClock security exception, falling back to setExactAndAllowWhileIdle", e)
-            alarmManager.setExactAndAllowWhileIdle(
-                AlarmManager.RTC_WAKEUP,
-                triggerAtMs,
-                pendingIntent
-            )
+
+            try {
+                alarmManager.setAlarmClock(
+                    AlarmManager.AlarmClockInfo(triggerAtMs, showIntent),
+                    pendingIntent
+                )
+            } catch (e: SecurityException) {
+                Log.w(TAG, "setAlarmClock denied, falling back to setExactAndAllowWhileIdle", e)
+                alarmManager.setExactAndAllowWhileIdle(
+                    AlarmManager.RTC_WAKEUP,
+                    triggerAtMs,
+                    pendingIntent
+                )
+            }
         }
+        Log.i(TAG, "Scheduled ${triggers.size} exact morning prompts at $hour:${"%02d".format(minute)}; first ${java.util.Date(triggers.first())}")
+    }
+
+    /** Epoch millis for the next [count] prompt times, skipping Sundays. */
+    private fun nextOccurrences(hour: Int, minute: Int, count: Int): List<Long> {
+        val result = ArrayList<Long>(count)
+        val calendar = Calendar.getInstance().apply {
+            set(Calendar.HOUR_OF_DAY, hour)
+            set(Calendar.MINUTE, minute)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+            if (timeInMillis <= System.currentTimeMillis()) add(Calendar.DAY_OF_YEAR, 1)
+        }
+        while (result.size < count) {
+            if (calendar.get(Calendar.DAY_OF_WEEK) != Calendar.SUNDAY) {
+                result.add(calendar.timeInMillis)
+            }
+            calendar.add(Calendar.DAY_OF_YEAR, 1)
+        }
+        return result
     }
 
     fun cancel(context: Context) {
@@ -101,13 +114,15 @@ object MorningPromptScheduler {
         val intent = Intent(context, GeofenceBroadcastReceiver::class.java).apply {
             action = "MORNING_PROMPT"
         }
-        val pendingIntent = PendingIntent.getBroadcast(
-            context,
-            REQUEST_CODE,
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        alarmManager.cancel(pendingIntent)
-        Log.i(TAG, "Cancelled morning prompt alarm")
+        for (index in 0 until AHEAD_DAYS) {
+            val pendingIntent = PendingIntent.getBroadcast(
+                context,
+                REQUEST_CODE + index,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            alarmManager.cancel(pendingIntent)
+        }
+        Log.i(TAG, "Cancelled morning prompt alarms")
     }
 }

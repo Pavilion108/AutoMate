@@ -137,6 +137,38 @@ class VariableStore @Inject constructor(
         setVariable("time_in_lng", lng.toString(), "STRING")
     }
 
+    // === Regularization: per-date punch location + applied guard ===
+
+    suspend fun setPunchLocation(dateKey: String, name: String) {
+        if (dateKey.isBlank()) return
+        setVariable("punch_loc_name_$dateKey", name.trim(), "STRING")
+    }
+
+    suspend fun getPunchLocationName(dateKey: String): String? {
+        if (dateKey.isBlank()) return null
+        return getStringVariable("punch_loc_name_$dateKey").ifBlank { null }
+    }
+
+    suspend fun setPendingTimeInLocationName(name: String) {
+        setVariable("pending_time_in_location_name", name.trim(), "STRING")
+    }
+
+    suspend fun consumePendingTimeInLocationName(): String? {
+        val name = getStringVariable("pending_time_in_location_name")
+        if (name.isNotBlank()) setVariable("pending_time_in_location_name", "", "STRING")
+        return name.ifBlank { null }
+    }
+
+    suspend fun markRegularizationApplied(dateKey: String, applicationId: Int) {
+        if (dateKey.isBlank()) return
+        setVariable("reg_applied_$dateKey", applicationId.toString(), "STRING")
+    }
+
+    suspend fun getRegularizationApplied(dateKey: String): Int? {
+        if (dateKey.isBlank()) return null
+        return getStringVariable("reg_applied_$dateKey").toIntOrNull()
+    }
+
     // Predefined variables for metro ticket booking
     suspend fun getMetroBotNumber(): String = getStringVariable("metro_bot_number").ifEmpty { com.automate.profiles.metro.MetroTicketProfile.DEFAULT_BOT_NUMBER }
     suspend fun setMetroBotNumber(number: String) = setVariable("metro_bot_number", number, "STRING")
@@ -172,6 +204,12 @@ class VariableStore @Inject constructor(
     // Predefined variables for Beehive Punch Mode
     suspend fun getBeehivePunchMode(): String = getStringVariable("beehive_punch_mode").ifEmpty { "HEADLESS" }
     suspend fun setBeehivePunchMode(mode: String) = setVariable("beehive_punch_mode", mode.trim(), "STRING")
+
+    // Beehive portal login. Per-device so a shared APK works for any employee.
+    suspend fun getBeehiveUser(): String = getStringVariable("beehive_user")
+    suspend fun setBeehiveUser(user: String) = setVariable("beehive_user", user.trim(), "STRING")
+    suspend fun getBeehivePassword(): String = getStringVariable("beehive_password")
+    suspend fun setBeehivePassword(password: String) = setVariable("beehive_password", password, "STRING")
 
     companion object {
         private const val TAG = "VariableStore"

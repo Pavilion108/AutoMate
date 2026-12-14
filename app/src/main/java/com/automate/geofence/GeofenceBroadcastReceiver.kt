@@ -201,6 +201,12 @@ class GeofenceBroadcastReceiver : BroadcastReceiver() {
                 taskRunner.scheduleTimeOutPromptsForManualTimeIn()
             }
 
+            // Manual test: show the payment hand-off (opens WhatsApp chat on the phone)
+            "TEST_METRO_PAYMENT" -> {
+                Log.i(TAG, "Test: opening metro payment hand-off on the phone")
+                metroTicketFlow.openPaymentOnPhone()
+            }
+
             // Manual test: start metro ticket booking flow directly
             "START_METRO_TICKET" -> {
                 Log.i(TAG, "Test mode: starting metro ticket booking flow")

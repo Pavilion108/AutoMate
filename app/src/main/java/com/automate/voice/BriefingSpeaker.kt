@@ -487,8 +487,8 @@ class BriefingSpeaker @Inject constructor(
 
     // === Speech ===
 
-    /** Speaks [text], interrupting anything already playing. */
-    fun speak(text: String) {
+    /** Speaks [text], interrupting anything already playing unless [queueMode] is QUEUE_ADD. */
+    fun speak(text: String, queueMode: Int = TextToSpeech.QUEUE_FLUSH) {
         val cleaned = text
             .replace(Regex("\\.{2,}"), ".")
             .replace(Regex(" - "), ", ")
@@ -532,7 +532,7 @@ class BriefingSpeaker @Inject constructor(
             Log.i(tag, "Speaking with ${selected?.name ?: "default"} (${"%.1f".format(selectedF0)}Hz) at rate=${getSpeechRate()}")
             tts?.speak(
                 cleaned,
-                TextToSpeech.QUEUE_FLUSH,
+                queueMode,
                 Bundle().apply {
                     putString(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, "automate")
                 },
@@ -542,6 +542,9 @@ class BriefingSpeaker @Inject constructor(
             Log.w(tag, "Speak failed", t)
         }
     }
+
+    /** Queues [text] behind whatever is currently being spoken. */
+    fun speakQueued(text: String) = speak(text, TextToSpeech.QUEUE_ADD)
 
     fun getSpeechRate(): Float = prefs.getFloat(KEY_SPEECH_RATE, 1.15f)
 
