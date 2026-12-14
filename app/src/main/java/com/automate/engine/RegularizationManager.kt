@@ -79,8 +79,9 @@ class RegularizationManager @Inject constructor(
                 Log.w(TAG, "Skipping ${item.date}: ${attendance.errorMsg.ifBlank { "no daily attendance id" }}")
                 continue
             }
-            if (!RegularizationCalc.isRegularizableTitle(attendance.fullDayStatus)) {
-                Log.i(TAG, "Skipping ${item.date}: status '${attendance.fullDayStatus}' is not regularizable")
+            val effectiveStatus = attendance.fullDayStatus.ifBlank { item.status }
+            if (!RegularizationCalc.isRegularizableTitle(effectiveStatus)) {
+                Log.i(TAG, "Skipping ${item.date}: status '$effectiveStatus' is not regularizable")
                 continue
             }
 
@@ -108,7 +109,7 @@ class RegularizationManager @Inject constructor(
                     date = item.date,
                     dateKey = dateKey,
                     day = item.day,
-                    currentStatus = attendance.fullDayStatus,
+                    currentStatus = effectiveStatus,
                     currentInTime = attendance.inTime,
                     currentOutTime = attendance.outTime,
                     proposedInTime = times.inTime,
