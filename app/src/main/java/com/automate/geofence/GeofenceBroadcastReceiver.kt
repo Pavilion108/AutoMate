@@ -203,11 +203,10 @@ class GeofenceBroadcastReceiver : BroadcastReceiver() {
                     val status = beehiveMobileClient.getAttendanceStatus()
                     if (status != null) {
                         Log.i(TAG, "Live Beehive status: inTime='${status.inTime}', outTime='${status.outTime}', isInTime=${status.isInTime}, isOutTime=${status.isOutTime}")
-                        val synced = taskRunner.applyBeehiveAttendanceStatus(status)
-                        val suffix = if (synced != null) " - AutoMate time base synced" else " - no In Time to sync"
+                        taskRunner.applyBeehiveAttendanceStatus(status)
                         taskRunner.showStatusNotification(
                             "Beehive Live Status",
-                            "In: ${status.inTime.ifEmpty { "None" }}, Out: ${status.outTime.ifEmpty { "None" }} (${status.inTimeStatus})$suffix"
+                            "In: ${status.inTime.ifEmpty { "None" }}, Out: ${status.outTime.ifEmpty { "None" }} (${status.inTimeStatus})"
                         )
                     } else {
                         Log.w(TAG, "Could not fetch Beehive live status")
