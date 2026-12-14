@@ -245,7 +245,16 @@ class TaskRunner @Inject constructor(
             Log.w(TAG, "Headless Time-In punch returned: ${punchResult.error}")
         }
 
-        val nowMs = System.currentTimeMillis()
+        val beehipInMs = if (punchResult is com.automate.network.BeehiveMobileClient.PunchResult.Success) {
+            beehiveMobileClient.getAttendanceStatus()
+                ?.let { beehiveMobileClient.parseAttendanceClockToEpochMs(it.inTime) }
+        } else {
+            null
+        }
+        val nowMs = beehipInMs ?: System.currentTimeMillis()
+        if (beehipInMs != null) {
+            Log.i(TAG, "WFH time-in anchored to Beehive InTime: $nowMs")
+        }
         variableStore.setTimedInToday(true)
         variableStore.setVariable("time_in_epoch_ms", nowMs.toString(), "LONG")
         variableStore.setTimeInLocation(coords.first, coords.second)
@@ -652,6 +661,7 @@ class TaskRunner @Inject constructor(
             triggerManagerProvider.get().stopLocationTracking()
             triggerManagerProvider.get().disableGeofences()
             KeepAliveService.stop(context)
+            syncTimeInFromBeehive()
             scheduleTimeOutPrompts()
             scheduleEndOfDayCutoff()
             Log.i(TAG, "Startup reconcile: punched in — dormant until the leave check")
@@ -1964,10 +1974,16 @@ class TaskRunner @Inject constructor(
 
     fun scheduleTimeOutPromptsForManualTimeIn() {
         scope.launch {
+            val beehiveInMs = beehiveMobileClient.getAttendanceStatus()
+                ?.let { beehiveMobileClient.parseAttendanceClockToEpochMs(it.inTime) }
+            val effectiveInMs = beehiveInMs ?: System.currentTimeMillis()
+            if (beehiveInMs != null) {
+                Log.i(TAG, "Manual time-in anchored to Beehive InTime: $beehiveInMs")
+            }
             variableStore.setTimedInToday(true)
             variableStore.setVariable(
                 "time_in_epoch_ms",
-                System.currentTimeMillis().toString(),
+                effectiveInMs.toString(),
                 "LONG"
             )
             variableStore.setArmed(true)
@@ -1988,12 +2004,50 @@ class TaskRunner @Inject constructor(
     }
 
     /**
+     * Copies Beehive's real InTime into the local time base and re-arms the
+     * time-out prompts from that value. Safe to call repeatedly: it is a no-op
+     * when the server value is missing or unchanged.
+     */
+    suspend fun applyBeehiveAttendanceStatus(status: com.automate.network.BeehiveMobileClient.AttendanceStatus): Long? {
+        if (status.isError || status.inTime.isBlank()) return null
+        val epoch = beehiveMobileClient.parseAttendanceClockToEpochMs(status.inTime) ?: return null
+        val previous = variableStore.getVariable("time_in_epoch_ms")?.toLongOrNull()
+        if (previous == epoch) return epoch
+        variableStore.setTimedInToday(true)
+        variableStore.setVariable("time_in_epoch_ms", epoch.toString(), "LONG")
+        try {
+            scheduleTimeOutPrompts()
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not re-arm time-out prompts after Beehive sync: ${e.message}")
+        }
+        Log.i(TAG, "Synced Beehive InTime '${status.inTime}' -> time_in_epoch_ms=$epoch")
+        showStatusNotification(
+            "Time-In Synced",
+            "Beehive In Time ${status.inTime} adopted. Time-Out recalculated."
+        )
+        return epoch
+    }
+
+    suspend fun syncTimeInFromBeehive(): Long? {
+        val status = beehiveMobileClient.getAttendanceStatus() ?: return null
+        return applyBeehiveAttendanceStatus(status)
+    }
+
+    /**
      * The clock time the "About to leave?" prompt is due: now + work hours
      * (the user's "evaluated time"). Defaults to 6 hours.
      */
     private suspend fun leaveCheckClockTime(): String {
         val workHours = variableStore.getVariable("work_duration_hours")?.toFloatOrNull() ?: DEFAULT_WORK_HOURS
-        val dueMs = System.currentTimeMillis() + (workHours * 60 * 60 * 1000).toLong()
+        val now = System.currentTimeMillis()
+        val punchIn = variableStore.getVariable("time_in_epoch_ms")?.toLongOrNull()
+        val base = when {
+            punchIn == null -> now
+            now - punchIn > 18 * 60 * 60_000L -> now
+            else -> punchIn
+        }
+        var dueMs = base + (workHours * 60 * 60 * 1000).toLong()
+        if (dueMs < now + 60_000L) dueMs = now + 60_000L
         return java.text.SimpleDateFormat("h:mm a", java.util.Locale.getDefault()).format(java.util.Date(dueMs))
     }
 

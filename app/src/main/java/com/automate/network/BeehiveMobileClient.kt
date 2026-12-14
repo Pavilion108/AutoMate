@@ -11,6 +11,10 @@ import org.json.JSONObject
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -190,6 +194,35 @@ class BeehiveMobileClient @Inject constructor(
             isOutTime = isOutTime,
             shiftOutTime = shiftOutTime
         )
+    }
+
+    /**
+     * Converts Beehive's own InTime string (e.g. "10:59 AM", "10:59:30 AM", "22:59")
+     * into epoch millis on today's local date. Used so timeout math is anchored to the
+     * time Beehive actually recorded, not to when the app happened to notice it.
+     */
+    fun parseAttendanceClockToEpochMs(clock: String): Long? {
+        val value = clock.trim()
+        if (value.isEmpty()) return null
+        val today = Calendar.getInstance()
+        val patterns = listOf(
+            "h:mm a", "h:mm:ss a", "HH:mm", "HH:mm:ss",
+            "dd-MM-yyyy h:mm a", "dd-MM-yyyy HH:mm", "dd/MM/yyyy h:mm a", "dd/MM/yyyy HH:mm"
+        )
+        for (pattern in patterns) {
+            try {
+                val fmt = SimpleDateFormat(pattern, Locale.US)
+                fmt.isLenient = false
+                val parsed = fmt.parse(value) ?: continue
+                val cal = Calendar.getInstance().apply { time = parsed }
+                cal.set(Calendar.YEAR, today.get(Calendar.YEAR))
+                cal.set(Calendar.MONTH, today.get(Calendar.MONTH))
+                cal.set(Calendar.DAY_OF_MONTH, today.get(Calendar.DAY_OF_MONTH))
+                return cal.timeInMillis
+            } catch (_: Exception) {
+            }
+        }
+        return null
     }
 
     /**

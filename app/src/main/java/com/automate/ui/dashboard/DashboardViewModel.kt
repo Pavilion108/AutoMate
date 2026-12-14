@@ -212,6 +212,9 @@ class DashboardViewModel @Inject constructor(
                         _uiState.update { it.copy(isClockedIn = false, attendanceStatusText = "Clocked Out ($outTime)") }
                     } else if (inTime.isNotEmpty()) {
                         variableStore.setTimedInToday(true)
+                        beehiveMobileClient.parseAttendanceClockToEpochMs(inTime)?.let { epoch ->
+                            variableStore.setVariable("time_in_epoch_ms", epoch.toString(), "LONG")
+                        }
                         _uiState.update { it.copy(isClockedIn = true, attendanceStatusText = "Clocked In ($inTime)") }
                     }
                 }
