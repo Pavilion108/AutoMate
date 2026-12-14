@@ -61,8 +61,7 @@ data class DashboardUiState(
     val canDrawOverlays: Boolean = false,
     val isClockedIn: Boolean = false,
     val isWorkFromHome: Boolean = false,
-    val attendanceStatusText: String = "Not Clocked In",
-    val regularizationText: String = "Checking 7-day window…"
+    val attendanceStatusText: String = "Not Clocked In"
 )
 
 @HiltViewModel
@@ -221,23 +220,6 @@ class DashboardViewModel @Inject constructor(
                 }
             } catch (e: Exception) {
                 Log.d(TAG, "Live status query skipped: ${e.message}")
-            }
-        }
-
-        viewModelScope.launch {
-            try {
-                val candidates = beehiveMobileClient.getRegularizationCandidates()
-                val text = if (candidates.isEmpty()) {
-                    "No regularizable days in the 7-day window"
-                } else {
-                    candidates.joinToString(", ") {
-                        "${it.date} (${it.day}, ${it.status}, ${it.daysLeft}d left)"
-                    }
-                }
-                _uiState.update { it.copy(regularizationText = text) }
-            } catch (e: Exception) {
-                Log.d(TAG, "Regularization query skipped: ${e.message}")
-                _uiState.update { it.copy(regularizationText = "Unable to load 7-day window") }
             }
         }
     }
