@@ -12,6 +12,11 @@ import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
 import java.text.SimpleDateFormat
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.format.DateTimeFormatter
+import java.time.format.TextStyle
+import java.time.temporal.ChronoUnit
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
@@ -48,6 +53,14 @@ class BeehiveMobileClient @Inject constructor(
         val isInTime: Boolean,
         val isOutTime: Boolean,
         val shiftOutTime: String
+    )
+
+    data class RegularizationCandidate(
+        val date: String,
+        val day: String,
+        val status: String,
+        val daysAgo: Int,
+        val daysLeft: Int
     )
 
     sealed class PunchResult {
@@ -194,6 +207,79 @@ class BeehiveMobileClient @Inject constructor(
             isOutTime = isOutTime,
             shiftOutTime = shiftOutTime
         )
+    }
+
+    /**
+     * Reengineered regularisation list: absent / half-day rows from Beehive's own
+     * calendar within the 7-day window, INCLUDING today (old code skipped day 0).
+     */
+    suspend fun getRegularizationCandidates(): List<RegularizationCandidate> = withContext(Dispatchers.IO) {
+        val result = mutableListOf<RegularizationCandidate>()
+        try {
+            val creds = getCredentials()
+            val userId = getUserId()
+            val today = LocalDate.now()
+            val fmt = DateTimeFormatter.ofPattern("dd/MM/yyyy", Locale.US)
+            val months = linkedSetOf(YearMonth.from(today.minusDays(7L)), YearMonth.from(today))
+            val seen = mutableSetOf<String>()
+            for (month in months) {
+                val start = month.atDay(1).format(fmt)
+                val end = month.atEndOfMonth().format(fmt)
+                val soap = """
+                    <soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:tem="http://tempuri.org/">
+                      <soapenv:Header>
+                        <APIKey xmlns="http://beehivehronline.com/v1">${creds.apiKey}</APIKey>
+                        <APICode xmlns="http://beehivehronline.com/v1">${creds.apiCode}</APICode>
+                      </soapenv:Header>
+                      <soapenv:Body>
+                        <tem:GetCalendarNew>
+                          <tem:userid>$userId</tem:userid>
+                          <tem:start>$start</tem:start>
+                          <tem:end>$end</tem:end>
+                          <tem:pageType></tem:pageType>
+                        </tem:GetCalendarNew>
+                      </soapenv:Body>
+                    </soapenv:Envelope>
+                """.trimIndent()
+                val xml = callSoap(
+                    creds.apiUrl,
+                    "http://tempuri.org/IBeehiveMobileService/GetCalendarNew",
+                    soap
+                ) ?: continue
+                Regex("<a:CalendarDataNew>(.*?)</a:CalendarDataNew>", RegexOption.DOT_MATCHES_ALL)
+                    .findAll(xml).forEach { match ->
+                        val block = match.groupValues[1]
+                        val type = Regex("<a:type>(.*?)</a:type>").find(block)?.groupValues?.get(1).orEmpty()
+                        if (!type.equals("status", ignoreCase = true)) return@forEach
+                        val title = Regex("<a:title>(.*?)</a:title>").find(block)?.groupValues?.get(1).orEmpty().trim()
+                        val lower = title.lowercase(Locale.US)
+                        if (lower.isEmpty() || lower.contains("leave") || lower.contains("holiday") ||
+                            lower.contains("weekly") || lower.contains("week off") || lower == "wo" || lower == "off"
+                        ) return@forEach
+                        val regularizable = lower.contains("absent") || lower.contains("half day")
+                        if (!regularizable) return@forEach
+                        val rawStart = Regex("<a:start>(.*?)</a:start>").find(block)?.groupValues?.get(1).orEmpty()
+                        val dateText = rawStart.substringBefore("T")
+                        val date = runCatching { LocalDate.parse(dateText) }.getOrNull() ?: return@forEach
+                        if (!seen.add(date.toString())) return@forEach
+                        val daysAgo = ChronoUnit.DAYS.between(date, today).toInt()
+                        if (daysAgo !in 0..7) return@forEach
+                        result.add(
+                            RegularizationCandidate(
+                                date = date.format(fmt),
+                                day = date.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.US),
+                                status = title,
+                                daysAgo = daysAgo,
+                                daysLeft = 7 - daysAgo
+                            )
+                        )
+                    }
+            }
+            result.sortBy { it.daysAgo }
+        } catch (e: Exception) {
+            Log.w(TAG, "Regularization query failed: ${e.message}")
+        }
+        result
     }
 
     /**

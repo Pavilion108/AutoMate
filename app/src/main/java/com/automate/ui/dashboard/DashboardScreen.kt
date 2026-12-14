@@ -72,6 +72,7 @@ fun DashboardScreen(
                     isArmed = uiState.isArmed,
                     isClockedIn = uiState.isClockedIn,
                     attendanceStatusText = uiState.attendanceStatusText,
+                    regularizationText = uiState.regularizationText,
                     onToggleAccessibility = {
                         context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                     }
@@ -344,6 +345,7 @@ fun StatusCard(
     isArmed: Boolean,
     isClockedIn: Boolean = false,
     attendanceStatusText: String = "Not Clocked In",
+    regularizationText: String = "",
     onToggleAccessibility: () -> Unit
 ) {
     Card(
@@ -365,6 +367,13 @@ fun StatusCard(
                 isEnabled = isClockedIn,
                 statusText = attendanceStatusText
             )
+            if (regularizationText.isNotBlank()) {
+                StatusRow(
+                    label = "Regularization (7-day window)",
+                    isEnabled = !regularizationText.startsWith("No regularizable"),
+                    statusText = regularizationText
+                )
+            }
             StatusRow(
                 label = "Accessibility Service",
                 isEnabled = isAccessibilityEnabled,
