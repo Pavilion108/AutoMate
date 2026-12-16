@@ -143,8 +143,28 @@ class KeepAliveService : Service() {
         Log.i(TAG, "Foreground location tracking started (raw GPS+network, fused ${fusedIntervalMs}ms)")
     }
 
+    private var lastGoodFixTimeMs = 0L
+    private var lastGoodFixAccuracy = Float.MAX_VALUE
+
     /** One place where every source funnels its fixes into a single app-local broadcast. */
     private fun broadcastLocation(location: Location) {
+        val now = System.currentTimeMillis()
+        val isNetwork = location.provider == LocationManager.NETWORK_PROVIDER
+        val hasRecentGpsOrFused = (now - lastGoodFixTimeMs) < 15_000L && lastGoodFixAccuracy <= 150f
+
+        if (isNetwork && hasRecentGpsOrFused) {
+            Log.d(TAG, "Ignoring coarse network fix (${location.accuracy}m) while recent GPS/fused fix (${lastGoodFixAccuracy}m) is active")
+            return
+        }
+        if (location.accuracy > 150f && (now - lastGoodFixTimeMs) < 30_000L && lastGoodFixAccuracy <= 150f) {
+            Log.d(TAG, "Ignoring low-accuracy fix (${location.accuracy}m, ${location.provider})")
+            return
+        }
+        if (location.accuracy <= 150f && !isNetwork) {
+            lastGoodFixTimeMs = now
+            lastGoodFixAccuracy = location.accuracy
+        }
+
         Log.d(TAG, "Location: ${location.latitude}, ${location.longitude} (acc: ${location.accuracy}m, ${location.provider})")
         val broadcastIntent = Intent(ACTION_LOCATION_UPDATE).apply {
             putExtra("latitude", location.latitude)
