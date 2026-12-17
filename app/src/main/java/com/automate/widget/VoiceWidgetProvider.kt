@@ -14,7 +14,7 @@ class VoiceWidgetProvider : AppWidgetProvider() {
         for (appWidgetId in appWidgetIds) {
             val views = RemoteViews(context.packageName, R.layout.widget_voice)
             val intent = Intent(context, MainActivity::class.java).apply {
-                action = "com.automate.ACTION_OPEN_VOICE"
+                action = "com.automate.OPEN_VOICE"
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
                 putExtra("open_voice", true)
             }
