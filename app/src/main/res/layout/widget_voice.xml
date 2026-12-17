@@ -3,32 +3,21 @@
     android:id="@+id/voice_widget_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#1A1B2E"
+    android:background="@android:color/transparent"
     android:gravity="center"
     android:orientation="vertical"
-    android:padding="12dp">
-
-    <ImageView
-        android:layout_width="36dp"
-        android:layout_height="36dp"
-        android:contentDescription="Voice AutoMate"
-        android:src="@android:drawable/ic_btn_speak_now"
-        android:tint="#4CC9F0" />
+    android:padding="8dp">
 
     <TextView
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginTop="6dp"
         android:text="Voice AutoMate"
         android:textColor="#FFFFFF"
         android:textSize="13sp"
-        android:textStyle="bold" />
-
-    <TextView
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:text="Tap to talk"
-        android:textColor="#A0A8C3"
-        android:textSize="11sp" />
+        android:textStyle="bold"
+        android:shadowColor="#80000000"
+        android:shadowDx="1"
+        android:shadowDy="1"
+        android:shadowRadius="3" />
 
 </LinearLayout>

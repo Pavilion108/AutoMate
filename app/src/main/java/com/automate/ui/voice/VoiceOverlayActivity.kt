@@ -52,19 +52,15 @@ class VoiceOverlayActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // Start listening immediately if mic permission is granted, else request it
+        // Speak "Yes" immediately at the start, then begin listening
         if (agentController.hasMicPermission()) {
+            speaker.speak("Yes")
             agentController.startListening()
         } else {
             micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
         }
 
         setContent {
-            LaunchedEffect(Unit) {
-                if (agentController.hasMicPermission()) {
-                    speaker.speak("Yes")
-                }
-            }
             val state by agentController.state.collectAsState()
             val infiniteTransition = rememberInfiniteTransition(label = "micPulse")
             val pulseScale by infiniteTransition.animateFloat(
