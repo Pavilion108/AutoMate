@@ -38,7 +38,7 @@ class VoiceOverlayActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         // Start listening immediately when launched from the widget
-        agentController.onMicTap()
+        agentController.startListening()
 
         setContent {
             val state by agentController.state.collectAsState()
@@ -113,7 +113,9 @@ class VoiceOverlayActivity : ComponentActivity() {
                                     color = if (isListening) Color(0xFF4CC9F0).copy(alpha = 0.25f) else Color(0xFF2B2D42),
                                     shape = CircleShape
                                 )
-                                .clickable { agentController.onMicTap() },
+                                .clickable {
+                                    if (isListening) agentController.stopListening() else agentController.startListening()
+                                },
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
@@ -127,11 +129,11 @@ class VoiceOverlayActivity : ComponentActivity() {
                         Spacer(modifier = Modifier.height(14.dp))
 
                         val statusLabel = when (state.stage) {
-                            VoiceStage.LISTENING -> "Listening..."
+                            VoiceStage.LISTENING -> "Listening... (tap mic to send)"
+                            VoiceStage.TRANSCRIBING -> "Transcribing..."
                             VoiceStage.THINKING -> "Thinking..."
-                            VoiceStage.SPEAKING -> "Speaking..."
                             VoiceStage.IDLE -> "Tap mic to speak"
-                            else -> state.stage.name
+                            VoiceStage.ERROR -> "Error"
                         }
                         Text(
                             text = statusLabel,
