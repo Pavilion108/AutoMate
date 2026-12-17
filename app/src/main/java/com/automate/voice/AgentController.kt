@@ -131,10 +131,29 @@ class AgentController @Inject constructor(
             val chunk = ShortArray(3200) // 200ms
             val pcm = ArrayList<Short>()
             val startedAt = System.currentTimeMillis()
+            var heardSpeech = false
+            var silentChunks = 0
             while (recording.get() && System.currentTimeMillis() - startedAt < maxRecordMs) {
                 val read = recorder.read(chunk, 0, chunk.size)
                 if (read > 0) {
-                    for (i in 0 until read) pcm.add(chunk[i])
+                    var sumSq = 0.0
+                    for (i in 0 until read) {
+                        pcm.add(chunk[i])
+                        val norm = chunk[i] / 32768.0
+                        sumSq += norm * norm
+                    }
+                    val rms = kotlin.math.sqrt(sumSq / read)
+                    if (rms > 0.015) {
+                        heardSpeech = true
+                        silentChunks = 0
+                    } else if (heardSpeech && rms < 0.008) {
+                        silentChunks++
+                        // Auto-stop after 1.2s of silence once user has finished speaking
+                        if (silentChunks >= 6) {
+                            recording.set(false)
+                            break
+                        }
+                    }
                 }
             }
             recorder.stop()

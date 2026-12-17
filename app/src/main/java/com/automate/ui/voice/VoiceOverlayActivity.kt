@@ -71,6 +71,27 @@ class VoiceOverlayActivity : ComponentActivity() {
 
         setContent {
             val state by agentController.state.collectAsState()
+            var wasThinking by remember { mutableStateOf(false) }
+
+            // Continuous multi-turn conversation: after agent answers and finishes speaking,
+            // automatically listen for the next follow-up question.
+            LaunchedEffect(state.stage) {
+                if (state.stage == VoiceStage.THINKING) {
+                    wasThinking = true
+                } else if (wasThinking && state.stage == VoiceStage.IDLE && state.response.isNotBlank()) {
+                    wasThinking = false
+                    // Wait for TTS response to finish before re-opening the mic
+                    kotlinx.coroutines.delay(500L)
+                    var waited = 0
+                    while (speaker.isSpeaking() && waited < 32) {
+                        kotlinx.coroutines.delay(250L)
+                        waited++
+                    }
+                    if (!isFinishing && !isDestroyed && agentController.hasMicPermission()) {
+                        agentController.startListening()
+                    }
+                }
+            }
             val infiniteTransition = rememberInfiniteTransition(label = "micPulse")
             val pulseScale by infiniteTransition.animateFloat(
                 initialValue = 1f,
