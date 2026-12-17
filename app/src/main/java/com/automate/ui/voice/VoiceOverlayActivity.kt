@@ -52,6 +52,9 @@ class VoiceOverlayActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        // Reset any previous session state/errors so every tap starts fresh
+        agentController.reset()
+
         // Speak "Yes" immediately at the start, then begin listening
         if (agentController.hasMicPermission()) {
             speaker.speak("Yes")
