@@ -489,33 +489,21 @@ class BriefingSpeaker @Inject constructor(
 
     /** Speaks [text], interrupting anything already playing unless [queueMode] is QUEUE_ADD. */
     /**
-     * Plays a pre-cached "Yes" WAV in <20ms if available, avoiding the ~2.5s
-     * Kokoro ONNX synthesis latency on every widget tap.
+     * Plays an instant 0ms Assistant-style chime so the user gets immediate
+     * feedback on tap, followed by "Yes" if TTS is already warm.
      */
     fun speakYesInstant() {
-        val cacheFile = java.io.File(context.cacheDir, "yes_ack.wav")
-        if (cacheFile.exists() && cacheFile.length() > 100) {
-            try {
-                val mp = android.media.MediaPlayer()
-                mp.setDataSource(cacheFile.absolutePath)
-                mp.setOnCompletionListener { it.release() }
-                mp.setOnErrorListener { player, _, _ -> player.release(); true }
-                mp.prepare()
-                mp.start()
-                Log.i(tag, "Played cached 'Yes' acknowledgement (${cacheFile.length()} bytes)")
-                return
-            } catch (e: Exception) {
-                Log.w(tag, "Cached 'Yes' playback failed: ${e.message}")
-            }
+        try {
+            val tg = android.media.ToneGenerator(android.media.AudioManager.STREAM_MUSIC, 85)
+            tg.startTone(android.media.ToneGenerator.TONE_PROP_BEEP, 110)
+            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                try { tg.release() } catch (_: Exception) {}
+            }, 200L)
+        } catch (e: Exception) {
+            Log.w(tag, "ToneGenerator chime failed: ${e.message}")
         }
-        // Fallback to live TTS and synthesize cache file for next time
-        speak("Yes")
         if (ready && selected != null) {
-            try {
-                tts?.synthesizeToFile("Yes", null, cacheFile, "yes_ack_cache")
-            } catch (e: Exception) {
-                Log.w(tag, "Could not cache 'Yes' WAV: ${e.message}")
-            }
+            speak("Yes")
         }
     }
 
