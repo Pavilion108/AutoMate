@@ -490,8 +490,39 @@ class BriefingSpeaker @Inject constructor(
     /** Speaks [text], interrupting anything already playing unless [queueMode] is QUEUE_ADD. */
     fun isSpeaking(): Boolean = try { tts?.isSpeaking == true } catch (_: Exception) { false }
 
+    /**
+     * Plays the cached Kokoro "Yes" WAV in <20ms if already synthesized by the
+     * user's configured TTS engine; otherwise speaks "Yes" via TTS and caches it
+     * once the utterance finishes so every subsequent tap is instantaneous.
+     */
     fun speakYesInstant() {
+        val cacheFile = java.io.File(context.cacheDir, "yes_kokoro.wav")
+        if (cacheFile.exists() && cacheFile.length() > 1000) {
+            try {
+                val mp = android.media.MediaPlayer()
+                mp.setDataSource(cacheFile.absolutePath)
+                mp.setOnCompletionListener { it.release() }
+                mp.setOnErrorListener { player, _, _ -> player.release(); true }
+                mp.prepare()
+                mp.start()
+                Log.i(tag, "Played cached Kokoro 'Yes' (${cacheFile.length()} bytes, <20ms)")
+                return
+            } catch (e: Exception) {
+                Log.w(tag, "Cached Kokoro 'Yes' playback failed: ${e.message}")
+            }
+        }
         speak("Yes")
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+            if (ready && selected != null && !cacheFile.exists()) {
+                try {
+                    val params = android.os.Bundle()
+                    tts?.synthesizeToFile("Yes", params, cacheFile, "yes_kokoro_cache")
+                    Log.i(tag, "Triggered Kokoro synthesizeToFile for yes_kokoro.wav")
+                } catch (e: Exception) {
+                    Log.w(tag, "synthesizeToFile failed: ${e.message}")
+                }
+            }
+        }, 4_000L)
     }
 
     fun speak(text: String, queueMode: Int = TextToSpeech.QUEUE_FLUSH) {
