@@ -1,8 +1,10 @@
 package com.automate.ui.voice
 
+import android.Manifest
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -34,11 +36,23 @@ class VoiceOverlayActivity : ComponentActivity() {
     @Inject
     lateinit var agentController: AgentController
 
+    private val micPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            agentController.startListening()
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // Start listening immediately when launched from the widget
-        agentController.startListening()
+        // Start listening immediately if mic permission is granted, else request it
+        if (agentController.hasMicPermission()) {
+            agentController.startListening()
+        } else {
+            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
 
         setContent {
             val state by agentController.state.collectAsState()
@@ -133,7 +147,7 @@ class VoiceOverlayActivity : ComponentActivity() {
                             VoiceStage.TRANSCRIBING -> "Transcribing..."
                             VoiceStage.THINKING -> "Thinking..."
                             VoiceStage.IDLE -> "Tap mic to speak"
-                            VoiceStage.ERROR -> "Error"
+                            VoiceStage.ERROR -> state.error ?: "Error"
                         }
                         Text(
                             text = statusLabel,
