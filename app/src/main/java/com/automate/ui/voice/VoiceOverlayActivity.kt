@@ -26,6 +26,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.automate.voice.AgentController
+import com.automate.voice.BriefingSpeaker
 import com.automate.voice.VoiceStage
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
@@ -36,10 +37,14 @@ class VoiceOverlayActivity : ComponentActivity() {
     @Inject
     lateinit var agentController: AgentController
 
+    @Inject
+    lateinit var speaker: BriefingSpeaker
+
     private val micPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
+            speaker.speak("Yes")
             agentController.startListening()
         }
     }
@@ -49,6 +54,7 @@ class VoiceOverlayActivity : ComponentActivity() {
 
         // Start listening immediately if mic permission is granted, else request it
         if (agentController.hasMicPermission()) {
+            speaker.speak("Yes")
             agentController.startListening()
         } else {
             micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
