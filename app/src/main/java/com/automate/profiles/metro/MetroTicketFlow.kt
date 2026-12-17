@@ -17,6 +17,7 @@ import android.os.PowerManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.automate.AutoMateApp
+import com.automate.engine.metro.MetroNotificationBridge
 import com.automate.MainActivity
 import com.automate.engine.CodespacePipeline
 import com.automate.engine.VariableStore
@@ -329,6 +330,7 @@ class MetroTicketFlow @Inject constructor(
 
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         manager.notify(notifId, builder.build())
+        MetroNotificationBridge.launchNoiseFit(context)
 
         acquireWakeLock()
         if (bitmap != null) {

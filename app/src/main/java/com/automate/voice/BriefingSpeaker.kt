@@ -490,26 +490,8 @@ class BriefingSpeaker @Inject constructor(
     /** Speaks [text], interrupting anything already playing unless [queueMode] is QUEUE_ADD. */
     fun isSpeaking(): Boolean = try { tts?.isSpeaking == true } catch (_: Exception) { false }
 
-    /**
-     * Plays the bundled pre-synthesized "Yes" WAV in <20ms, avoiding the ~2.5s
-     * Kokoro ONNX synthesis latency on every widget tap.
-     */
     fun speakYesInstant() {
-        try {
-            val mp = android.media.MediaPlayer.create(context, com.automate.R.raw.yes_ack)
-            if (mp != null) {
-                mp.setOnCompletionListener { it.release() }
-                mp.setOnErrorListener { player, _, _ -> player.release(); true }
-                mp.start()
-                Log.i(tag, "Played bundled 'Yes' acknowledgement (<20ms)")
-                return
-            }
-        } catch (e: Exception) {
-            Log.w(tag, "Bundled 'Yes' playback failed: ${e.message}")
-        }
-        if (ready && selected != null) {
-            speak("Yes")
-        }
+        speak("Yes")
     }
 
     fun speak(text: String, queueMode: Int = TextToSpeech.QUEUE_FLUSH) {
