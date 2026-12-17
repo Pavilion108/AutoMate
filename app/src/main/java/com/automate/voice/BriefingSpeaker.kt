@@ -488,6 +488,37 @@ class BriefingSpeaker @Inject constructor(
     // === Speech ===
 
     /** Speaks [text], interrupting anything already playing unless [queueMode] is QUEUE_ADD. */
+    /**
+     * Plays a pre-cached "Yes" WAV in <20ms if available, avoiding the ~2.5s
+     * Kokoro ONNX synthesis latency on every widget tap.
+     */
+    fun speakYesInstant() {
+        val cacheFile = java.io.File(context.cacheDir, "yes_ack.wav")
+        if (cacheFile.exists() && cacheFile.length() > 100) {
+            try {
+                val mp = android.media.MediaPlayer()
+                mp.setDataSource(cacheFile.absolutePath)
+                mp.setOnCompletionListener { it.release() }
+                mp.setOnErrorListener { player, _, _ -> player.release(); true }
+                mp.prepare()
+                mp.start()
+                Log.i(tag, "Played cached 'Yes' acknowledgement (${cacheFile.length()} bytes)")
+                return
+            } catch (e: Exception) {
+                Log.w(tag, "Cached 'Yes' playback failed: ${e.message}")
+            }
+        }
+        // Fallback to live TTS and synthesize cache file for next time
+        speak("Yes")
+        if (ready && selected != null) {
+            try {
+                tts?.synthesizeToFile("Yes", null, cacheFile, "yes_ack_cache")
+            } catch (e: Exception) {
+                Log.w(tag, "Could not cache 'Yes' WAV: ${e.message}")
+            }
+        }
+    }
+
     fun speak(text: String, queueMode: Int = TextToSpeech.QUEUE_FLUSH) {
         val cleaned = text
             .replace(Regex("\\.{2,}"), ".")

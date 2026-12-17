@@ -46,7 +46,7 @@ class VoiceOverlayActivity : ComponentActivity() {
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
-            speaker.speak("Yes")
+            speaker.speakYesInstant()
             agentController.startListening()
         }
     }
@@ -59,7 +59,7 @@ class VoiceOverlayActivity : ComponentActivity() {
 
         // Speak "Yes" immediately on tap; delay startListening slightly so AudioRecord doesn't stall TTS
         if (agentController.hasMicPermission()) {
-            speaker.speak("Yes")
+            speaker.speakYesInstant()
             Handler(Looper.getMainLooper()).postDelayed({
                 if (!isFinishing && !isDestroyed) {
                     agentController.startListening()
