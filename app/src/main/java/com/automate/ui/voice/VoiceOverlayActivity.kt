@@ -2,6 +2,8 @@ package com.automate.ui.voice
 
 import android.Manifest
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -55,10 +57,14 @@ class VoiceOverlayActivity : ComponentActivity() {
         // Reset any previous session state/errors so every tap starts fresh
         agentController.reset()
 
-        // Speak "Yes" immediately at the start, then begin listening
+        // Speak "Yes" immediately on tap; delay startListening slightly so AudioRecord doesn't stall TTS
         if (agentController.hasMicPermission()) {
             speaker.speak("Yes")
-            agentController.startListening()
+            Handler(Looper.getMainLooper()).postDelayed({
+                if (!isFinishing && !isDestroyed) {
+                    agentController.startListening()
+                }
+            }, 450L)
         } else {
             micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
         }
