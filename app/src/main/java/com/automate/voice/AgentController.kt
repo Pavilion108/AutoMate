@@ -220,15 +220,15 @@ class AgentController @Inject constructor(
                         val elapsedHours = elapsedMs / 3600_000L
                         val elapsedMins = (elapsedMs % 3600_000L) / 60_000L
                         val targetTime = java.text.SimpleDateFormat("hh:mm a", java.util.Locale.US).format(java.util.Date(epochMs + shiftMs))
-                        respond("You have worked $elapsedHours hours and $elapsedMins minutes. Your $shiftLabel shift ends at $targetTime.")
+                        respond("Timed in. ${elapsedHours}h ${elapsedMins}m worked. Out at $targetTime.")
                     } else if (isTimedIn) {
-                        respond("You are clocked in for today.")
+                        respond("Timed in today.")
                     } else {
                         val armed = variableStore.isArmed()
                         if (armed) {
-                            respond("You are not clocked in yet. AutoMate is armed for office arrival.")
+                            respond("Not timed in. Armed for office.")
                         } else {
-                            respond("You are not clocked in yet today.")
+                            respond("Not timed in.")
                         }
                     }
                     return@launch
