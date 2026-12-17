@@ -125,25 +125,27 @@ class VoiceOverlayActivity : ComponentActivity() {
                         Spacer(modifier = Modifier.height(12.dp))
 
                         val isListening = state.stage == VoiceStage.LISTENING
-                        Box(
-                            modifier = Modifier
-                                .size(64.dp)
-                                .scale(if (isListening) pulseScale else 1f)
-                                .background(
-                                    color = if (isListening) Color(0xFF4CC9F0).copy(alpha = 0.25f) else Color(0xFF2B2D42),
-                                    shape = CircleShape
-                                )
-                                .clickable {
-                                    if (isListening) agentController.stopListening() else agentController.startListening()
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Mic,
-                                contentDescription = "Mic",
-                                tint = if (isListening) Color(0xFF4CC9F0) else Color.White,
-                                modifier = Modifier.size(32.dp)
+                        if (isListening) {
+                            VoiceWaveform(
+                                modifier = Modifier
+                                    .height(56.dp)
+                                    .clickable { agentController.stopListening() }
                             )
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .size(56.dp)
+                                    .background(Color(0xFF2B2D42), CircleShape)
+                                    .clickable { agentController.startListening() },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Mic,
+                                    contentDescription = "Mic",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(28.dp)
+                                )
+                            }
                         }
 
                         Spacer(modifier = Modifier.height(14.dp))
@@ -185,6 +187,42 @@ class VoiceOverlayActivity : ComponentActivity() {
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun VoiceWaveform(modifier: Modifier = Modifier) {
+    val transition = rememberInfiniteTransition(label = "wave")
+    val bars = listOf(0, 120, 240, 160, 80, 200, 40)
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        bars.forEachIndexed { idx, delayMs ->
+            val heightFraction by transition.animateFloat(
+                initialValue = 0.25f,
+                targetValue = 1f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(
+                        durationMillis = 420 + (idx % 3) * 90,
+                        delayMillis = delayMs,
+                        easing = FastOutSlowInEasing
+                    ),
+                    repeatMode = RepeatMode.Reverse
+                ),
+                label = "bar$idx"
+            )
+            Box(
+                modifier = Modifier
+                    .width(6.dp)
+                    .fillMaxHeight(heightFraction)
+                    .background(
+                        color = Color(0xFF4CC9F0),
+                        shape = RoundedCornerShape(50)
+                    )
+            )
         }
     }
 }
