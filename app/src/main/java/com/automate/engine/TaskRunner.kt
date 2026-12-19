@@ -32,7 +32,6 @@ class TaskRunner @Inject constructor(
     private val metroTicketFlow: com.automate.profiles.metro.MetroTicketFlow,
     private val beehiveMobileClient: com.automate.network.BeehiveMobileClient,
     private val regularizationManager: com.automate.engine.RegularizationManager,
-    private val speaker: com.automate.voice.BriefingSpeaker,
     private val taskRepositoryProvider: dagger.Lazy<com.automate.domain.repository.TaskRepository>
 ) {
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
@@ -227,7 +226,6 @@ class TaskRunner @Inject constructor(
         }
 
         Log.i(TAG, "Speaking morning prompt aloud: $fullSpeech")
-        speaker.speak(fullSpeech)
     }
 
     fun handleMorningResponse(goingToWork: Boolean) {
@@ -242,12 +240,10 @@ class TaskRunner @Inject constructor(
                 MorningChoice.OFFICE -> {
                     variableStore.setWorkFromHome(false)
                     armForToday()
-                    speaker.speak("Office mode armed. Have a safe commute!")
                 }
                 MorningChoice.HOME -> {
                     variableStore.setWorkFromHome(false)
                     disarmForToday("Staying home")
-                    speaker.speak("AutoMate disarmed for today. Enjoy your day off!")
                 }
                 MorningChoice.WFH -> {
                     executeWorkFromHomeFlow()
@@ -270,10 +266,6 @@ class TaskRunner @Inject constructor(
         }
         val dates = candidates.joinToString(", ") { "${it.day} ${it.date}" }
         val word = if (candidates.size == 1) "day" else "days"
-        speaker.speakQueued(
-            "You have ${candidates.size} attendance $word to regularize: $dates. " +
-                "Please review and approve in AutoMate."
-        )
         showRegularizationNotification(candidates.size)
     }
 
@@ -337,26 +329,31 @@ class TaskRunner @Inject constructor(
                 Log.i(TAG, "Office geofences and location tracking paused for Work From Home; KeepAliveService active")
             }
 
-            // Obtain coordinates (device location or fallback office coordinates)
-            val location = triggerManagerProvider.get().getLastKnownLocation()
-            val coords = location ?: Pair(19.1329708, 72.9183115)
-
+            // WFH does NOT check device GPS location — execute via cloud/browser relay first,
+            // falling back to fixed office coordinates on Beehive Mobile API if relay is unreachable.
             var attempt = 1
             var success = false
             var lastError = ""
 
             while (kotlinx.coroutines.currentCoroutineContext().isActive && !success && attempt <= 3) {
-                Log.i(TAG, "Attempting Direct Beehive WFH Time-In punch (attempt #$attempt) at ${coords.first}, ${coords.second}")
-                showStatusNotification("WFH Time-In Attempting", "Attempt #$attempt: recording time-in on Beehive server...", locked = false)
+                Log.i(TAG, "Attempting WFH Time-In punch via cloud relay (attempt #$attempt)")
+                showStatusNotification("WFH Time-In Attempting", "Attempt #$attempt: recording WFH time-in...", locked = false)
 
-                val punchResult = beehiveMobileClient.punchTimeIn(coords.first, coords.second)
+                val relayOk = CodespacePipeline.triggerDesktopPunch(variableStore, "in")
+                if (relayOk) {
+                    success = true
+                    Log.i(TAG, "WFH Time-In succeeded via cloud relay on attempt #$attempt")
+                    break
+                }
+
+                val punchResult = beehiveMobileClient.punchTimeIn(19.126812, 72.838510)
                 if (punchResult is com.automate.network.BeehiveMobileClient.PunchResult.Success) {
                     success = true
                     Log.i(TAG, "Direct Beehive WFH Time-In succeeded on attempt #$attempt: ${punchResult.message}")
                     break
                 } else if (punchResult is com.automate.network.BeehiveMobileClient.PunchResult.Failure) {
                     lastError = punchResult.error
-                    Log.e(TAG, "Direct Beehive WFH Time-In attempt #$attempt failed: $lastError")
+                    Log.e(TAG, "WFH Time-In attempt #$attempt failed: $lastError")
                     showStatusNotification("WFH Time-In Retrying", "Attempt #$attempt failed: $lastError. Retrying...", locked = false)
                     attempt++
                     if (attempt <= 3) {
@@ -371,7 +368,7 @@ class TaskRunner @Inject constructor(
                 variableStore.setTimedInToday(true)
                 val nowMs = System.currentTimeMillis()
                 variableStore.setVariable("time_in_epoch_ms", nowMs.toString(), "LONG")
-                variableStore.setTimeInLocation(coords.first, coords.second)
+                variableStore.setTimeInLocation(19.126812, 72.838510)
                 variableStore.setPunchLocation(todayKey(), "Home")
 
                 // Update last run for Room DB task
@@ -406,8 +403,6 @@ class TaskRunner @Inject constructor(
                     "Time-In recorded. Time-Out scheduled at $targetClock ($shiftDescription shift).",
                     locked = true
                 )
-
-                speaker.speak("Working from home. Time in recorded on Beehive server. Your $shiftDescription shift will complete at $targetClock. AutoMate will record your Time-Out automatically.")
             } else {
                 Log.e(TAG, "All WFH Time-In punch attempts failed on Beehive server: $lastError")
                 variableStore.setWorkFromHome(false)
@@ -419,7 +414,6 @@ class TaskRunner @Inject constructor(
                     "Server error: $lastError. Please punch manually in Beehive app.",
                     locked = false
                 )
-                speaker.speak("Work from home time-in could not be recorded on Beehive server: $lastError. Please punch manually.")
             }
         } finally {
             try {
@@ -474,18 +468,22 @@ class TaskRunner @Inject constructor(
             acquire(90_000L)
         }
         try {
-            val location = triggerManagerProvider.get().getLastKnownLocation()
-            val coords = location ?: Pair(19.1329708, 72.9183115)
-
             var attempt = 1
             var success = false
             var lastError = ""
 
             while (kotlinx.coroutines.currentCoroutineContext().isActive && !success && attempt <= 3) {
-                Log.i(TAG, "Attempting Direct Beehive WFH Time-Out punch (attempt #$attempt) at ${coords.first}, ${coords.second}")
-                showStatusNotification("WFH Time-Out Attempting", "Attempt #$attempt: recording time-out...", locked = false)
+                Log.i(TAG, "Attempting WFH Time-Out punch via cloud relay (attempt #$attempt)")
+                showStatusNotification("WFH Time-Out Attempting", "Attempt #$attempt: recording WFH time-out...", locked = false)
 
-                val punchResult = beehiveMobileClient.punchTimeOut(coords.first, coords.second)
+                val relayOk = CodespacePipeline.triggerDesktopPunch(variableStore, "out")
+                if (relayOk) {
+                    success = true
+                    Log.i(TAG, "WFH Time-Out succeeded via cloud relay on attempt #$attempt")
+                    break
+                }
+
+                val punchResult = beehiveMobileClient.punchTimeOut(19.126812, 72.838510)
                 if (punchResult is com.automate.network.BeehiveMobileClient.PunchResult.Success) {
                     success = true
                     Log.i(TAG, "Direct Beehive WFH Time-Out punch succeeded on attempt #$attempt!")
@@ -520,7 +518,6 @@ class TaskRunner @Inject constructor(
                     "Time-Out recorded at $clockNow. AutoMate is off for today.",
                     locked = false
                 )
-                speaker.speak("Work from home complete. Time out recorded successfully. Have a good evening!")
             } else {
                 Log.e(TAG, "All WFH Time-Out punch attempts failed on Beehive server: $lastError")
                 showStatusNotification(
@@ -528,7 +525,6 @@ class TaskRunner @Inject constructor(
                     "Server error: $lastError. Please punch out manually in Beehive app.",
                     locked = false
                 )
-                speaker.speak("Work from home time out could not be recorded on Beehive server: $lastError. Please punch out manually.")
             }
         } finally {
             try {
@@ -547,7 +543,6 @@ class TaskRunner @Inject constructor(
      */
     /** Diagnostic entry point for the TEST_SPEAK broadcast. */
     fun speakTest(text: String) {
-        scope.launch { speaker.speak(text) }
     }
 
     private suspend fun speakMorningBriefing() {
@@ -559,14 +554,12 @@ class TaskRunner @Inject constructor(
         }
 
         if (data == null) {
-            speaker.speak("Good morning. Beehive is temporarily unreachable. Calendar briefing skipped.")
             return
         }
 
         val speech = data.optString("speech").ifBlank { null }
         if (speech != null) {
             Log.i(TAG, "Briefing speech from server: $speech")
-            speaker.speak(speech)
             return
         }
 
@@ -631,7 +624,6 @@ class TaskRunner @Inject constructor(
 
         val briefing = parts.joinToString(" ")
         Log.i(TAG, "Briefing (fallback): $briefing")
-        speaker.speak(briefing)
     }
 
     /**
@@ -946,7 +938,6 @@ class TaskRunner @Inject constructor(
                 Log.i(TAG, "User selected $tripType Metro ticket - starting booking flow")
                 variableStore.setVariable("metro_trip_type", tripType, "STRING")
                 showStatusNotification("Metro Ticket ($tripType)", "Starting booking for $tripType journey...")
-                speaker.speak("Booking $tripType Mumbai Metro ticket for you")
                 metroTicketFlow.start(tripType)
             } else {
                 Log.i(TAG, "User skipped metro ticket")
@@ -1060,7 +1051,6 @@ class TaskRunner @Inject constructor(
             locked = true
         )
         // Clean direct confirmation — NO regularization warnings after time-in!
-        speaker.speak("Time in recorded successfully. Evaluated time out is at $leaveClock. Have a productive day!")
     }
 
     // === Time-Out Prompt Scheduling (uses evaluated shift duration) ===
@@ -1291,8 +1281,6 @@ class TaskRunner @Inject constructor(
             variableStore.setVariable("timeout_target_clock", targetClock)
             variableStore.setVariable("timeout_is_first", firstPrompt.toString())
         }
-
-        speaker.speak(if (firstPrompt) "Thirty minutes remaining until time out. Are you about to leave?" else "Your shift is complete. Are you about to leave?")
     }
 
     fun handleTimeOutResponse(watchLocation: Boolean) {
@@ -1314,7 +1302,6 @@ class TaskRunner @Inject constructor(
                 triggerManagerProvider.get().enableGeofences()
                 triggerManagerProvider.get().startLocationTracking()
                 showStatusNotification("Watching Location", "Exit watch active. Will record time-out when you exit the office.", locked = true)
-                speaker.speak("Exit watch started. I will record your time-out when you exit the office.")
 
                 // Trigger Return Ticket on Watch if ready
                 if (metroTicketFlow.isReturnTicketReady()) {
@@ -1325,7 +1312,6 @@ class TaskRunner @Inject constructor(
                 Log.i(TAG, "User answered 'No, still working' — exit watch NOT armed")
                 variableStore.setExitWatch(false)
                 showStatusNotification("Still Working", "Exit watch disarmed. Shift continues.", locked = true)
-                speaker.speak("Continuing work. Exit watch is not armed.")
             }
         }
     }
@@ -1378,7 +1364,6 @@ class TaskRunner @Inject constructor(
                             }
                         }
                         showStatusNotification("Time-Out Recorded", "Have a good evening! AutoMate is off for today.", locked = false)
-                        speaker.speak("Time out recorded successfully. Have a good evening!")
                         success = true
                         break
                     } else if (punchResult is com.automate.network.BeehiveMobileClient.PunchResult.Failure) {
